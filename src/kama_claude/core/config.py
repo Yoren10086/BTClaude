@@ -58,6 +58,11 @@ class CompactionConfig:
 
 
 @dataclass
+class MemoryConfig:
+    enabled: bool = True
+
+
+@dataclass
 class McpServerConfig:
     name: str
     transport: str = "stdio"       # "stdio" | "tcp"
@@ -83,6 +88,7 @@ class KamaConfig:
     trace: TraceConfig = field(default_factory=TraceConfig)
     permission: PermissionConfig = field(default_factory=PermissionConfig)
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
 
 
@@ -126,7 +132,9 @@ def get_config() -> KamaConfig:
 
 # 将已解析的 TOML 根表写入 config；未知小节或类型错误时退出进程
 def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
-    unknown = set(data.keys()) - {"core", "logging", "agent", "llm", "trace", "permission", "compaction", "mcp"}
+    unknown = set(data) - {
+        "core", "logging", "agent", "llm", "trace", "permission", "compaction", "memory", "mcp",
+    }
     if unknown:
         raise SystemExit(f"Unknown top-level config keys: {', '.join(sorted(unknown))}")
 
@@ -256,6 +264,18 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
             if not isinstance(val, int) or val <= 0:
                 raise SystemExit("Config error: compaction.tool_result_keep must be a positive integer")
             config.compaction.tool_result_keep = val
+
+    if "memory" in data:
+        memory = data["memory"]
+        if not isinstance(memory, dict):
+            raise SystemExit("Config error: [memory] must be a table")
+        unknown_memory = set(memory) - {"enabled"}
+        if unknown_memory:
+            raise SystemExit(f"Unknown [memory] keys: {', '.join(sorted(unknown_memory))}")
+        if "enabled" in memory:
+            if not isinstance(memory["enabled"], bool):
+                raise SystemExit("Config error: memory.enabled must be a boolean")
+            config.memory.enabled = memory["enabled"]
 
     if "mcp" in data:
         mcp = data["mcp"]

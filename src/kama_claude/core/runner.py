@@ -16,6 +16,8 @@ from kama_claude.core.llm.provider import AnthropicProvider
 from kama_claude.core.loop import AgentLoop
 from kama_claude.core.mcp.server import McpServerManager
 from kama_claude.core.memory.loader import load_context_file
+from kama_claude.core.memory.store import ProjectMemoryStore
+from kama_claude.core.memory.tool import SearchMemoryTool
 from kama_claude.core.permissions.manager import PermissionManager
 from kama_claude.core.runs import RUNS_DIR, new_run_id
 from kama_claude.core.session.model import Session
@@ -66,6 +68,7 @@ class AgentRunner:
         permission_manager: PermissionManager | None = None,
         mcp_manager: McpServerManager | None = None,
         skill_loader: SkillLoader | None = None,
+        memory_store: ProjectMemoryStore | None = None,
     ) -> None:
         self._config = config
         self._bus = bus
@@ -76,6 +79,7 @@ class AgentRunner:
         self._permission_manager = permission_manager
         self._mcp_manager = mcp_manager
         self._skill_loader = skill_loader or SkillLoader()
+        self._memory_store = memory_store if config.memory.enabled else None
         # 跨 run 共享的后台 subagent 任务注册表
         self._task_registry = BackgroundTaskRegistry()
 
@@ -114,6 +118,8 @@ class AgentRunner:
             note_tool = NoteSaveTool(store, session.id, run_id)
             if _ok(note_tool.name):
                 registry.register(note_tool)
+        if self._memory_store is not None and _ok("search_memory"):
+            registry.register(SearchMemoryTool(self._memory_store))
         if provider is not None and bus is not None and run_id is not None:
             runs_dir = child_runs_dir or self._runs_dir
             if _ok("spawn_agent"):
@@ -130,6 +136,7 @@ class AgentRunner:
                         depth=0,
                         compaction=self._config.compaction,
                         skill_loader=self._skill_loader,
+                        memory_store=self._memory_store,
                     )
                 )
             if _ok("agent_result"):
@@ -193,10 +200,13 @@ class AgentRunner:
 
             cancelled = False
             try:
-                provider: LLMProvider = self._provider or AnthropicProvider(
-                    self._config.llm.default_model,
-                    context_window=self._config.llm.context_window,
-                )
+                try:
+                    provider: LLMProvider = self._provider or AnthropicProvider(
+                        self._config.llm.default_model,
+                        context_window=self._config.llm.context_window,
+                    )
+                except SystemExit as exc:
+                    raise RuntimeError(str(exc)) from exc
                 if self._trace is not None:
                     provider = TracingProvider(
                         provider,
@@ -226,6 +236,7 @@ class AgentRunner:
                     compaction=self._config.compaction,
                     session_id=session_id_str,
                     skill_loader=self._skill_loader,
+                    memory_store=self._memory_store,
                 )
                 await loop.run(context)
             except asyncio.CancelledError:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from kama_claude.core.llm.base import DEFAULT_SYSTEM_PROMPT, ContextBudgetExceeded, RequestLimits
+from kama_claude.core.memory.recall import MEMORY_LABEL
 
 if TYPE_CHECKING:
     from kama_claude.core.config import CompactionConfig
@@ -113,7 +114,7 @@ def _with_context(
     sections = [
         ("Conversation history excerpts", [summary] if summary else []),
         ("Available Skill candidates", candidates),
-        ("Project memory", memories),
+        (MEMORY_LABEL, memories),
     ]
     if not any(entries for _, entries in sections):
         return user

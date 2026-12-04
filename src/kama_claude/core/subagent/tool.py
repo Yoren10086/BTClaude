@@ -14,6 +14,7 @@ from kama_claude.core.context import ExecutionContext
 from kama_claude.core.events.bus import EventBus
 from kama_claude.core.events.writer import EventWriter
 from kama_claude.core.loop import AgentLoop
+from kama_claude.core.memory.tool import SearchMemoryTool
 from kama_claude.core.runs import new_run_id
 from kama_claude.core.subagent.registry import BackgroundTaskRegistry
 from kama_claude.core.tools.base import BaseTool, ToolResult
@@ -29,6 +30,7 @@ from kama_claude.core.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
     from kama_claude.core.llm.base import LLMProvider
+    from kama_claude.core.memory.store import ProjectMemoryStore
     from kama_claude.core.permissions.manager import PermissionManager
     from kama_claude.core.skills.loader import SkillLoader
 
@@ -97,6 +99,7 @@ class SpawnAgentTool(BaseTool):
         depth: int = 0,
         compaction: CompactionConfig | None = None,
         skill_loader: SkillLoader | None = None,
+        memory_store: ProjectMemoryStore | None = None,
     ) -> None:
         self._provider = provider
         self._parent_bus = parent_bus
@@ -109,6 +112,7 @@ class SpawnAgentTool(BaseTool):
         self._depth = depth
         self._compaction = compaction
         self._skill_loader = skill_loader
+        self._memory_store = memory_store
 
     # 派生子 agent，前台时阻塞直到完成并返回结果，后台时立即返回 run_id
     async def invoke(self, params: dict[str, object]) -> ToolResult:
@@ -150,6 +154,7 @@ class SpawnAgentTool(BaseTool):
             session_id=self._session_id,
             compaction=self._compaction,
             skill_loader=self._skill_loader,
+            memory_store=self._memory_store,
         )
 
         await self._parent_bus.publish(
@@ -251,6 +256,8 @@ class SpawnAgentTool(BaseTool):
         for t in _all_tools:
             if _allowed(t.name):
                 registry.register(t)
+        if self._memory_store is not None and _allowed("search_memory"):
+            registry.register(SearchMemoryTool(self._memory_store))
 
         child_task_manager = TaskManager(self._runs_dir / child_run_id / ".tasks")
         for t in [
@@ -275,6 +282,7 @@ class SpawnAgentTool(BaseTool):
                 depth=self._depth + 1,
                 compaction=self._compaction,
                 skill_loader=self._skill_loader,
+                memory_store=self._memory_store,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)

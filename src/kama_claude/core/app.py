@@ -5,8 +5,11 @@ import datetime
 import fnmatch
 import json
 import logging
+import os
 import signal
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -19,6 +22,14 @@ from kama_claude.core.bus.commands import (
     AgentRunResult,
     EventSubscribeCommand,
     EventSubscribeResult,
+    MemoryForgetCommand,
+    MemoryForgetResult,
+    MemoryItem,
+    MemoryListCommand,
+    MemoryListResult,
+    MemoryRememberCommand,
+    MemoryRememberResult,
+    MemorySearchCommand,
     PermissionRespondCommand,
     PermissionRespondResult,
     PongResult,
@@ -36,12 +47,13 @@ from kama_claude.core.bus.commands import (
     SkillListItem,
     SkillListResult,
 )
-from kama_claude.core.bus.envelope import EventPushEnvelope
+from kama_claude.core.bus.envelope import EventPushEnvelope, HandlerError
 from kama_claude.core.config import KamaConfig, get_config
 from kama_claude.core.events.bus import EventBus
 from kama_claude.core.llm.provider import AnthropicProvider
 from kama_claude.core.logging_setup import setup_logging
 from kama_claude.core.mcp.server import McpServerManager
+from kama_claude.core.memory.store import MemoryQuotaExceeded, MemoryUnavailable, ProjectMemoryStore
 from kama_claude.core.permissions.manager import PermissionManager
 from kama_claude.core.permissions.storage import load_policy_file
 from kama_claude.core.runner import AgentRunner
@@ -72,6 +84,7 @@ class CoreApp:
         self._permission_manager: PermissionManager | None = None
         self._mcp_manager: McpServerManager | None = None
         self._skill_loader: SkillLoader | None = None
+        self._memory_store: ProjectMemoryStore | None = None
 
     # 处理 core.ping 请求，返回服务版本、运行时长和接收时间
     async def _ping_handler(self, params: dict[str, Any]) -> PongResult:
@@ -168,6 +181,41 @@ class CoreApp:
             for skill in skills
         ])
 
+    @contextmanager
+    def _project_memory(self) -> Iterator[ProjectMemoryStore]:
+        if self._memory_store is None:
+            raise HandlerError(-32030, "Project memory is disabled.")
+        try:
+            yield self._memory_store
+        except MemoryUnavailable as exc:
+            raise HandlerError(-32031, str(exc)) from exc
+        except MemoryQuotaExceeded as exc:
+            raise HandlerError(-32032, str(exc)) from exc
+
+    async def _memory_remember_handler(self, params: dict[str, Any]) -> MemoryRememberResult:
+        cmd = MemoryRememberCommand.model_validate(params)
+        with self._project_memory() as memory:
+            return MemoryRememberResult(entry=MemoryItem.model_validate(
+                await memory.remember(cmd.text, cmd.kind)
+            ))
+
+    async def _memory_list_handler(self, params: dict[str, Any]) -> MemoryListResult:
+        cmd = MemoryListCommand.model_validate(params)
+        with self._project_memory() as memory:
+            entries = await memory.list(cmd.limit)
+        return MemoryListResult(entries=[MemoryItem.model_validate(entry) for entry in entries])
+
+    async def _memory_search_handler(self, params: dict[str, Any]) -> MemoryListResult:
+        cmd = MemorySearchCommand.model_validate(params)
+        with self._project_memory() as memory:
+            entries = await memory.search(cmd.query, cmd.limit)
+        return MemoryListResult(entries=[MemoryItem.model_validate(entry) for entry in entries])
+
+    async def _memory_forget_handler(self, params: dict[str, Any]) -> MemoryForgetResult:
+        cmd = MemoryForgetCommand.model_validate(params)
+        with self._project_memory() as memory:
+            return MemoryForgetResult(deleted=await memory.forget(cmd.id))
+
     # 注册客户端事件订阅，可选先回放 events.jsonl 历史再接收实时流
     async def _subscribe_handler(self, params: dict[str, Any]) -> EventSubscribeResult:
         cmd = EventSubscribeCommand.model_validate(params)
@@ -222,7 +270,8 @@ class CoreApp:
     # 启动守护进程：加载配置、初始化日志、启动 trace、启动 TCP 服务器，并等待退出信号
     async def run(self) -> None:
         self._start_time = time.monotonic()
-        self._skill_loader = SkillLoader(Path.cwd())
+        workspace_root = Path.cwd().resolve()
+        self._skill_loader = SkillLoader(workspace_root)
         self._config = get_config()
         setup_logging(self._config)
 
@@ -248,9 +297,18 @@ class CoreApp:
         sessions_root = Path("~/.kama/sessions").expanduser()
         store = SessionStore(sessions_root)
         assert self._config is not None
-        compact_provider = AnthropicProvider(
-            self._config.llm.default_model, context_window=self._config.llm.context_window
-        )
+        compact_provider = None
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            compact_provider = AnthropicProvider(
+                self._config.llm.default_model, context_window=self._config.llm.context_window
+            )
+
+        if self._config.memory.enabled:
+            self._memory_store = ProjectMemoryStore(workspace_root)
+            try:
+                await self._memory_store.initialize()
+            except MemoryUnavailable as exc:
+                logger.warning("%s", exc)
 
         self._mcp_manager = McpServerManager()
         if self._config.mcp.servers:
@@ -266,6 +324,7 @@ class CoreApp:
                 permission_manager=self._permission_manager,
                 mcp_manager=self._mcp_manager,
                 skill_loader=self._skill_loader,
+                memory_store=self._memory_store,
             ),
             bus=self._bus,
             provider=compact_provider,
@@ -288,6 +347,10 @@ class CoreApp:
         server.register("permission.respond", self._permission_respond_handler)
         server.register("session.compact", self._session_compact_handler)
         server.register("skill.list", self._skill_list_handler)
+        server.register("memory.remember", self._memory_remember_handler)
+        server.register("memory.list", self._memory_list_handler)
+        server.register("memory.search", self._memory_search_handler)
+        server.register("memory.forget", self._memory_forget_handler)
 
         addr = await server.start()
         logger.info("kama-core %s listening addr=%s", kama_claude.__version__, addr)
@@ -295,21 +358,23 @@ class CoreApp:
 
         loop = asyncio.get_running_loop()
         shutdown = asyncio.Event()
-        loop.add_signal_handler(signal.SIGINT, shutdown.set)
-        loop.add_signal_handler(signal.SIGTERM, shutdown.set)
+        with suppress(NotImplementedError):
+            loop.add_signal_handler(signal.SIGINT, shutdown.set)
+            loop.add_signal_handler(signal.SIGTERM, shutdown.set)
 
-        await shutdown.wait()
-
-        logger.info("shutting down")
-        for run_task in list(self._running_runs):
-            run_task.cancel()
-        if self._running_runs:
-            await asyncio.gather(*self._running_runs, return_exceptions=True)
-        if self._mcp_manager is not None:
-            await self._mcp_manager.stop_all()
-        await server.stop()
-        if self._trace is not None:
-            await self._trace.stop()
+        try:
+            await shutdown.wait()
+        finally:
+            logger.info("shutting down")
+            for run_task in list(self._running_runs):
+                run_task.cancel()
+            if self._running_runs:
+                await asyncio.gather(*self._running_runs, return_exceptions=True)
+            if self._mcp_manager is not None:
+                await self._mcp_manager.stop_all()
+            await server.stop()
+            if self._trace is not None:
+                await self._trace.stop()
 
 
 # 同步入口：启动 CoreApp 事件循环

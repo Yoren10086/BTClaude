@@ -19,7 +19,12 @@ from textual.widget import Widget
 from textual.widgets import Label, Static, TextArea
 
 from kama_claude.core.config import KamaConfig
-from kama_claude.core.bus.commands import SkillListResult
+from kama_claude.core.bus.commands import (
+    MemoryForgetResult,
+    MemoryListResult,
+    MemoryRememberResult,
+    SkillListResult,
+)
 from kama_claude.core.transport.socket_client import IpcError, SocketClient
 
 
@@ -534,7 +539,10 @@ class KamaTuiApp(App[None]):
     def _build_slash_items(
         self, catalog: SkillListResult | None = None,
     ) -> list[tuple[str, str]]:
-        items: list[tuple[str, str]] = [("compact", "compress context window")]
+        items = [
+            ("compact", "compress context window"),
+            ("memory", "remember, list, search, or forget project facts"),
+        ]
         if catalog is not None:
             reserved = {name for name, _ in items}
             for skill in catalog.skills:
@@ -624,6 +632,11 @@ class KamaTuiApp(App[None]):
         content = event.value.strip()
         if not content:
             return
+        command, *args = content.split(None, 1)
+        if command == "/memory":
+            event.text_area.text = ""
+            self.run_worker(self._do_memory(args[0] if args else ""), name="memory")
+            return
         # 检测 /compact 指令
         if content == "/compact":
             event.text_area.text = ""
@@ -642,6 +655,43 @@ class KamaTuiApp(App[None]):
         self._append(Static(f"[bold]>[/bold] {content}", classes="user-turn"))
         self._update_header("running")
         self.run_worker(self._do_send_message(content), name="send_message", exclusive=False)
+
+    async def _do_memory(self, request: str) -> None:
+        client = self._client
+        if client is None:
+            self._append(Static("Project memory requires a connection to Core.", markup=False))
+            return
+        parts = request.split(None, 1)
+        action = parts[0] if parts else ""
+        argument = parts[1].strip() if len(parts) == 2 else ""
+        message: str
+        try:
+            if action == "remember" and argument:
+                response = await client.send_command("memory.remember", {"text": argument})
+                entry = MemoryRememberResult.model_validate(response).entry
+                message = f"Saved project memory #{entry.id}."
+            elif (action == "list" and not argument) or (action == "search" and argument):
+                params = {"query": argument} if action == "search" else {}
+                response = await client.send_command(f"memory.{action}", params)
+                entries = MemoryListResult.model_validate(response).entries
+                message = "\n".join(
+                    f"#{entry.id} [{entry.kind}] {entry.text}" for entry in entries
+                ) or "No project memories found."
+            elif action == "forget" and 1 <= len(argument) <= 19 and argument.isdecimal():
+                entry_id = int(argument)
+                response = await client.send_command("memory.forget", {"id": entry_id})
+                if MemoryForgetResult.model_validate(response).deleted:
+                    message = f"Deleted project memory #{entry_id}."
+                else:
+                    message = f"Project memory #{entry_id} was not found."
+            else:
+                message = (
+                    "/memory remember <text>  •  /memory list\n"
+                    "/memory search <query>  •  /memory forget <id>"
+                )
+        except (IpcError, OSError, RuntimeError, ValueError) as exc:
+            message = f"Project memory error: {exc}"
+        self._append(Static(message, classes="log-line", markup=False))
 
     # 在 worker 中执行手动压缩命令，完成后显示结果横幅
     async def _do_compact(self) -> None:

@@ -719,6 +719,302 @@ Send commands as JSON-RPC 2.0 requests. Set `method` to the command name.
 }
 ```
 
+### MemoryRememberCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `text` | `string` | yes |
+| `kind` | `string` | no |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.remember",
+      "default": "memory.remember",
+      "title": "Type",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "kind": {
+      "default": "fact",
+      "enum": [
+        "fact",
+        "preference",
+        "constraint",
+        "decision"
+      ],
+      "title": "Kind",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "title": "MemoryRememberCommand",
+  "type": "object"
+}
+```
+
+### MemoryRememberResult
+
+| Field | Type | Required |
+|---|---|---|
+| `entry` | `object` | yes |
+
+```json
+{
+  "$defs": {
+    "MemoryItem": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fact",
+            "preference",
+            "constraint",
+            "decision"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemoryItem",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "entry": {
+      "$ref": "#/$defs/MemoryItem"
+    }
+  },
+  "required": [
+    "entry"
+  ],
+  "title": "MemoryRememberResult",
+  "type": "object"
+}
+```
+
+### MemoryListCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `limit` | `integer` | no |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.list",
+      "default": "memory.list",
+      "title": "Type",
+      "type": "string"
+    },
+    "limit": {
+      "default": 20,
+      "maximum": 1000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    }
+  },
+  "title": "MemoryListCommand",
+  "type": "object"
+}
+```
+
+### MemorySearchCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `query` | `string` | yes |
+| `limit` | `integer` | no |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.search",
+      "default": "memory.search",
+      "title": "Type",
+      "type": "string"
+    },
+    "query": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+    },
+    "limit": {
+      "default": 10,
+      "maximum": 1000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "query"
+  ],
+  "title": "MemorySearchCommand",
+  "type": "object"
+}
+```
+
+### MemoryListResult
+
+| Field | Type | Required |
+|---|---|---|
+| `entries` | `array` | yes |
+
+```json
+{
+  "$defs": {
+    "MemoryItem": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fact",
+            "preference",
+            "constraint",
+            "decision"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemoryItem",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/MemoryItem"
+      },
+      "title": "Entries",
+      "type": "array"
+    }
+  },
+  "required": [
+    "entries"
+  ],
+  "title": "MemoryListResult",
+  "type": "object"
+}
+```
+
+### MemoryForgetCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `id` | `integer` | yes |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.forget",
+      "default": "memory.forget",
+      "title": "Type",
+      "type": "string"
+    },
+    "id": {
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "MemoryForgetCommand",
+  "type": "object"
+}
+```
+
+### MemoryForgetResult
+
+| Field | Type | Required |
+|---|---|---|
+| `deleted` | `boolean` | yes |
+
+```json
+{
+  "properties": {
+    "deleted": {
+      "title": "Deleted",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "deleted"
+  ],
+  "title": "MemoryForgetResult",
+  "type": "object"
+}
+```
+
 ## Server Push
 
 Events pushed from daemon to subscribed clients over the same TCP connection.
@@ -1881,3 +2177,7 @@ Events written to `runs/<run_id>/events.jsonl` and forwarded over IPC to subscri
 | -32602 | Invalid Params | Parameter validation failed |
 | -32603 | Internal Error | Handler raised an unhandled exception |
 | -32000 | Application Error | e.g. another run already in progress |
+| -32022 | Context Budget Exceeded | The manual compaction request exceeds the budget |
+| -32030 | Memory Disabled | Project memory is disabled in daemon configuration |
+| -32031 | Memory Unavailable | Project memory storage is temporarily unavailable |
+| -32032 | Memory Quota Exceeded | Delete a project memory before adding a new one |

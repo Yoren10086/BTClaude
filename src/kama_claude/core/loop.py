@@ -23,11 +23,13 @@ from kama_claude.core.llm.base import (
     provider_request_limits,
 )
 from kama_claude.core.llm.types import LlmResponse
+from kama_claude.core.memory.recall import recall_for_run
 from kama_claude.core.skills.tool import LoadSkillTool
 from kama_claude.core.tools.invocation import invoke_tool
 from kama_claude.core.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
+    from kama_claude.core.memory.store import ProjectMemoryStore
     from kama_claude.core.permissions.manager import PermissionManager
     from kama_claude.core.skills.loader import SkillLoader
 
@@ -49,6 +51,7 @@ class AgentLoop:
         compaction: CompactionConfig | None = None,
         session_id: str = "",
         skill_loader: SkillLoader | None = None,
+        memory_store: ProjectMemoryStore | None = None,
     ) -> None:
         self._provider = provider
         self._registry = registry
@@ -57,11 +60,18 @@ class AgentLoop:
         self._compaction = compaction or CompactionConfig()
         self._session_id = session_id
         self._skill_loader = skill_loader
+        self._memory_store = memory_store
 
     # 驱动 plan→act→observe 循环直到上下文终止；CancelledError 向上传播
     async def run(self, context: ExecutionContext) -> None:
         limits = provider_request_limits(self._provider)
         summarized_groups = 0
+        if self._memory_store is not None:
+            context.project_memory_enabled = True
+            if context.active_skill is None:
+                context.recalled_memories = await recall_for_run(
+                    self._memory_store, context.goal, context.run_id
+                )
         base_registry = self._registry.restricted(exclude={"load_skill"})
         if context.active_skill is not None:
             await context.active_skill.announce(self._bus, context.run_id)

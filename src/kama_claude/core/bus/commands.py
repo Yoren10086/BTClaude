@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Discriminator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, StringConstraints
 
+from kama_claude.core.memory.store import MAX_MEMORY_LENGTH, MemoryKind
 from kama_claude.core.session.model import SessionMode, SessionStatus
 
 
@@ -115,6 +116,58 @@ class SkillListResult(BaseModel):
     skills: list[SkillListItem]
 
 
+MemoryText = Annotated[str, StringConstraints(
+    strip_whitespace=True, min_length=1, max_length=MAX_MEMORY_LENGTH
+)]
+
+
+class MemoryRememberCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["memory.remember"] = "memory.remember"
+    text: MemoryText
+    kind: MemoryKind = "fact"
+
+
+class MemoryListCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["memory.list"] = "memory.list"
+    limit: Annotated[int, Field(strict=True, ge=1, le=1_000)] = 20
+
+
+class MemorySearchCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["memory.search"] = "memory.search"
+    query: MemoryText
+    limit: Annotated[int, Field(strict=True, ge=1, le=1_000)] = 10
+
+
+class MemoryForgetCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["memory.forget"] = "memory.forget"
+    id: Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+
+
+class MemoryItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    text: str
+    kind: MemoryKind
+    created_at: str
+    updated_at: str
+
+
+class MemoryRememberResult(BaseModel):
+    entry: MemoryItem
+
+
+class MemoryListResult(BaseModel):
+    entries: list[MemoryItem]
+
+
+class MemoryForgetResult(BaseModel):
+    deleted: bool
+
+
 # 根据 type 字段决定命令类型的判别联合
 Command = Annotated[
     PingCommand
@@ -126,6 +179,10 @@ Command = Annotated[
     | SessionCloseCommand
     | PermissionRespondCommand
     | SessionCompactCommand
-    | SkillListCommand,
+    | SkillListCommand
+    | MemoryRememberCommand
+    | MemoryListCommand
+    | MemorySearchCommand
+    | MemoryForgetCommand,
     Discriminator("type"),
 ]
