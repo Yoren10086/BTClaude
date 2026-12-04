@@ -7,18 +7,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from kama_claude.core.config import KamaConfig
-from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.base import RequestLimits
-from kama_claude.core.llm.types import LlmResponse, ToolCallBlock
-from kama_claude.core.memory.store import MemoryQuotaExceeded, MemoryUnavailable, ProjectMemoryStore
-from kama_claude.core.memory.tool import SearchMemoryTool
-from kama_claude.core.runner import AgentRunner
-from kama_claude.core.session.manager import SessionManager
-from kama_claude.core.session.store import SessionStore
-from kama_claude.core.skills.loader import SkillLoader
-from kama_claude.core.subagent.registry import BackgroundTaskRegistry
-from kama_claude.core.subagent.tool import SpawnAgentTool
+from bt_claude.core.config import BtConfig
+from bt_claude.core.events.bus import EventBus
+from bt_claude.core.llm.base import RequestLimits
+from bt_claude.core.llm.types import LlmResponse, ToolCallBlock
+from bt_claude.core.memory.store import MemoryQuotaExceeded, MemoryUnavailable, ProjectMemoryStore
+from bt_claude.core.memory.tool import SearchMemoryTool
+from bt_claude.core.runner import AgentRunner
+from bt_claude.core.session.manager import SessionManager
+from bt_claude.core.session.store import SessionStore
+from bt_claude.core.skills.loader import SkillLoader
+from bt_claude.core.subagent.registry import BackgroundTaskRegistry
+from bt_claude.core.subagent.tool import SpawnAgentTool
 
 
 async def test_project_scope_persistence_and_concurrent_deduplication(tmp_path: Path) -> None:
@@ -47,7 +47,7 @@ async def test_project_scope_persistence_and_concurrent_deduplication(tmp_path: 
 async def test_quota_preserves_existing_updates_under_concurrent_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("kama_claude.core.memory.store._PROJECT_QUOTA", 2)
+    monkeypatch.setattr("bt_claude.core.memory.store._PROJECT_QUOTA", 2)
     store = ProjectMemoryStore(tmp_path, tmp_path / "db")
     entry = await store.remember("existing")
     writes = await asyncio.gather(
@@ -77,7 +77,7 @@ async def test_recall_only_enriches_related_requests_and_is_absent_when_disabled
     bus = EventBus()
     provider = Provider()
     store = SessionStore(tmp_path / "sessions")
-    config = KamaConfig()
+    config = BtConfig()
     runner = AgentRunner(config, bus=bus, provider=provider, memory_store=project)
     manager = SessionManager(store, lambda: runner, bus)
     session = await manager.create("chat")
@@ -115,7 +115,7 @@ async def test_storage_failure_skips_recall_but_reports_explicit_error(tmp_path:
     with pytest.raises(MemoryUnavailable):
         await broken.list()
     provider = Provider()
-    runner = AgentRunner(KamaConfig(), provider=provider, runs_dir=tmp_path, memory_store=broken)
+    runner = AgentRunner(BtConfig(), provider=provider, runs_dir=tmp_path, memory_store=broken)
     assert (await runner.run_and_capture("database")).status == "success"
     assert "Project memory" not in str(provider.chat.call_args.kwargs["messages"])
     assert (await SearchMemoryTool(broken).invoke({"query": "database"})).is_error
@@ -125,7 +125,7 @@ async def test_parallel_subagents_use_their_own_skill_state_and_memory_query(
     tmp_path: Path,
 ) -> None:
     project = ProjectMemoryStore(tmp_path, tmp_path / "memory.sqlite3")
-    path = tmp_path / ".kama" / "skills"
+    path = tmp_path / ".bt" / "skills"
     path.mkdir(parents=True)
     for name in ("alpha", "beta"):
         (path / f"{name}.md").write_text(f"Skill body for {name}.", encoding="utf-8")

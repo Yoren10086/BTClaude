@@ -8,16 +8,16 @@ from unittest.mock import AsyncMock
 import pytest
 from textual.widgets import Static
 
-from kama_claude.core import app as core
-from kama_claude.core.bus.envelope import HandlerError
-from kama_claude.core.config import KamaConfig
-from kama_claude.core.llm.base import RequestLimits
-from kama_claude.core.llm.types import LlmResponse
-from kama_claude.core.memory.store import ProjectMemoryStore
-from kama_claude.core.runner import AgentRunner
-from kama_claude.core.session.store import SessionStore
-from kama_claude.core.transport.socket_client import IpcError
-from kama_claude.tui.app import ChatTextArea, KamaTuiApp
+from bt_claude.core import app as core
+from bt_claude.core.bus.envelope import HandlerError
+from bt_claude.core.config import BtConfig
+from bt_claude.core.llm.base import RequestLimits
+from bt_claude.core.llm.types import LlmResponse
+from bt_claude.core.memory.store import ProjectMemoryStore
+from bt_claude.core.runner import AgentRunner
+from bt_claude.core.session.store import SessionStore
+from bt_claude.core.transport.socket_client import IpcError
+from bt_claude.tui.app import ChatTextArea, BtTuiApp
 
 
 async def test_daemon_tui_skills_budget_and_memory_without_model_api(
@@ -32,10 +32,10 @@ async def test_daemon_tui_skills_budget_and_memory_without_model_api(
     provider = LocalProvider()
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    skill_dir = tmp_path / ".kama" / "skills"
+    skill_dir = tmp_path / ".bt" / "skills"
     skill_dir.mkdir(parents=True)
     (skill_dir / "project-check.md").write_text("Check task: $ARGUMENTS", encoding="utf-8")
-    config = KamaConfig(port=free_port)
+    config = BtConfig(port=free_port)
     config.trace.enabled = False
     sessions = SessionStore(tmp_path / "sessions")
     memory = ProjectMemoryStore(tmp_path, tmp_path / "memory.sqlite3")
@@ -48,7 +48,7 @@ async def test_daemon_tui_skills_budget_and_memory_without_model_api(
     ))
 
     daemon = asyncio.create_task(core.CoreApp().run())
-    tui = KamaTuiApp("127.0.0.1", free_port)
+    tui = BtTuiApp("127.0.0.1", free_port)
     try:
         async with asyncio.timeout(15), tui.run_test() as pilot:
             prompt = tui.query_one("#prompt", ChatTextArea)

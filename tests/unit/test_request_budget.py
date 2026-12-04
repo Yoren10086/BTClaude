@@ -6,13 +6,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from kama_claude.core.config import KamaConfig
-from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.base import RequestLimits
-from kama_claude.core.llm.types import LlmResponse, ToolCallBlock
-from kama_claude.core.runner import AgentRunner
-from kama_claude.core.session.manager import SessionManager
-from kama_claude.core.session.store import SessionStore
+from bt_claude.core.config import BtConfig
+from bt_claude.core.events.bus import EventBus
+from bt_claude.core.llm.base import RequestLimits
+from bt_claude.core.llm.types import LlmResponse, ToolCallBlock
+from bt_claude.core.runner import AgentRunner
+from bt_claude.core.session.manager import SessionManager
+from bt_claude.core.session.store import SessionStore
 
 
 class Provider:
@@ -42,7 +42,7 @@ async def test_request_compaction_preserves_full_transcript(tmp_path: Path) -> N
         LlmResponse(stop_reason="end_turn", text="complete"),
     )
     store = SessionStore(tmp_path / "sessions")
-    config = KamaConfig()
+    config = BtConfig()
     config.compaction.tool_result_keep = 200
     config.compaction.tool_result_limit = 400
     bus = EventBus()
@@ -75,7 +75,7 @@ async def test_first_request_hard_limit_without_auto_compaction(
     tmp_path: Path, goal: str, budget: int
 ) -> None:
     provider = Provider(budget)
-    config = KamaConfig()
+    config = BtConfig()
     config.compaction.auto_threshold = 0
     runner = AgentRunner(config, provider=provider, runs_dir=tmp_path)
     outcome = await runner.run_and_capture(goal)
@@ -94,13 +94,13 @@ async def test_cancelled_tool_batch_keeps_previous_complete_group(
             tool_calls=[ToolCallBlock("partial", "list_dir", {}), ToolCallBlock("cancel", "list_dir", {})],
         ),
     )
-    from kama_claude.core.tools.base import ToolResult
+    from bt_claude.core.tools.base import ToolResult
 
     invoke = AsyncMock(side_effect=[ToolResult(content="one"), ToolResult(content="two"), asyncio.CancelledError()])
-    monkeypatch.setattr("kama_claude.core.loop.invoke_tool", invoke)
+    monkeypatch.setattr("bt_claude.core.loop.invoke_tool", invoke)
     store = SessionStore(tmp_path / "sessions")
     bus = EventBus()
-    runner = AgentRunner(KamaConfig(), bus=bus, provider=provider, runs_dir=tmp_path)
+    runner = AgentRunner(BtConfig(), bus=bus, provider=provider, runs_dir=tmp_path)
     manager = SessionManager(store, lambda: runner, bus)
     session = await manager.create("chat")
     with pytest.raises(asyncio.CancelledError):

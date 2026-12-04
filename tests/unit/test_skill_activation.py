@@ -5,14 +5,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from kama_claude.core.config import KamaConfig
-from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.base import RequestLimits
-from kama_claude.core.llm.types import LlmResponse, ToolCallBlock
-from kama_claude.core.runner import AgentRunner
-from kama_claude.core.session.manager import SessionManager
-from kama_claude.core.session.store import SessionStore
-from kama_claude.core.skills.loader import SkillLoader, SkillLoadError
+from bt_claude.core.config import BtConfig
+from bt_claude.core.events.bus import EventBus
+from bt_claude.core.llm.base import RequestLimits
+from bt_claude.core.llm.types import LlmResponse, ToolCallBlock
+from bt_claude.core.runner import AgentRunner
+from bt_claude.core.session.manager import SessionManager
+from bt_claude.core.session.store import SessionStore
+from bt_claude.core.skills.loader import SkillLoader, SkillLoadError
 
 
 class Provider:
@@ -24,7 +24,7 @@ class Provider:
 
 
 def project_skills(tmp_path: Path) -> Path:
-    skills = tmp_path / ".kama" / "skills"
+    skills = tmp_path / ".bt" / "skills"
     skills.mkdir(parents=True)
     (skills / "review.md").write_text(
         "---\nname: review\ndescription: Inspect source code.\ntags: [审查, source]\n"
@@ -38,7 +38,7 @@ async def test_explicit_skill_renders_system_prompt_and_preserves_slash(tmp_path
     project_skills(tmp_path)
     provider = Provider(*(LlmResponse(stop_reason="end_turn", text="done") for _ in range(2)))
     bus = EventBus()
-    runner = AgentRunner(KamaConfig(), bus=bus, provider=provider, skill_loader=SkillLoader(tmp_path))
+    runner = AgentRunner(BtConfig(), bus=bus, provider=provider, skill_loader=SkillLoader(tmp_path))
     store = SessionStore(tmp_path / "sessions")
     manager = SessionManager(store, lambda: runner, bus)
     session = await manager.create("chat")
@@ -66,7 +66,7 @@ async def test_skill_activation_filters_schemas_and_execution_per_run(tmp_path: 
         LlmResponse(stop_reason="end_turn", text="independent"),
     )
     runner = AgentRunner(
-        KamaConfig(), provider=provider, runs_dir=tmp_path, skill_loader=SkillLoader(tmp_path)
+        BtConfig(), provider=provider, runs_dir=tmp_path, skill_loader=SkillLoader(tmp_path)
     )
     assert (await runner.run_and_capture("审查 source code")).status == "success"
     assert (await runner.run_and_capture("unrelated question")).status == "success"
