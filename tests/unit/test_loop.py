@@ -5,12 +5,12 @@ import asyncio
 import pytest
 from pydantic import BaseModel
 
-from kama_claude.core.context import ExecutionContext
-from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.types import LlmResponse, ToolCallBlock
-from kama_claude.core.loop import AgentLoop
-from kama_claude.core.tools.base import BaseTool, ToolResult
-from kama_claude.core.tools.registry import ToolRegistry
+from bt_claude.core.context import ExecutionContext
+from bt_claude.core.events.bus import EventBus
+from bt_claude.core.llm.types import LlmResponse, ToolCallBlock
+from bt_claude.core.loop import AgentLoop
+from bt_claude.core.tools.base import BaseTool, ToolResult
+from bt_claude.core.tools.registry import ToolRegistry
 
 # --- stubs -------------------------------------------------------------------
 

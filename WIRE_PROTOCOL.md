@@ -4,13 +4,13 @@
 
 ## Transport
 
-- TCP loopback `127.0.0.1:7437` (override via `KAMA_HOST` / `KAMA_PORT`)
+- TCP loopback `127.0.0.1:7437` (override via `BT_HOST` / `BT_PORT`)
 - Each message is one `\n`-terminated JSON line (NDJSON)
 - Commands use JSON-RPC 2.0 (client → server); Events use `kind=event` envelope (server → client)
 
 ## Commands
 
-All commands are sent as JSON-RPC 2.0 requests. The `type` field inside `params` is used for routing.
+Send commands as JSON-RPC 2.0 requests. Set `method` to the command name.
 
 ### PingCommand
 
@@ -577,6 +577,440 @@ All commands are sent as JSON-RPC 2.0 requests. The `type` field inside `params`
     "status"
   ],
   "title": "SessionCloseResult",
+  "type": "object"
+}
+```
+
+### SessionCompactCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `session_id` | `string` | yes |
+| `focus` | `string` | no |
+
+```json
+{
+  "properties": {
+    "type": {
+      "const": "session.compact",
+      "default": "session.compact",
+      "title": "Type",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "focus": {
+      "default": "",
+      "title": "Focus",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "SessionCompactCommand",
+  "type": "object"
+}
+```
+
+### SessionCompactResult
+
+| Field | Type | Required |
+|---|---|---|
+| `summary_tokens` | `integer` | yes |
+| `saved_tokens` | `integer` | yes |
+
+```json
+{
+  "properties": {
+    "summary_tokens": {
+      "title": "Summary Tokens",
+      "type": "integer"
+    },
+    "saved_tokens": {
+      "title": "Saved Tokens",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "summary_tokens",
+    "saved_tokens"
+  ],
+  "title": "SessionCompactResult",
+  "type": "object"
+}
+```
+
+### SkillListCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "skill.list",
+      "default": "skill.list",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "title": "SkillListCommand",
+  "type": "object"
+}
+```
+
+### SkillListResult
+
+| Field | Type | Required |
+|---|---|---|
+| `skills` | `array` | yes |
+
+```json
+{
+  "$defs": {
+    "SkillListItem": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "tags"
+      ],
+      "title": "SkillListItem",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "skills": {
+      "items": {
+        "$ref": "#/$defs/SkillListItem"
+      },
+      "title": "Skills",
+      "type": "array"
+    }
+  },
+  "required": [
+    "skills"
+  ],
+  "title": "SkillListResult",
+  "type": "object"
+}
+```
+
+### MemoryRememberCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `text` | `string` | yes |
+| `kind` | `string` | no |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.remember",
+      "default": "memory.remember",
+      "title": "Type",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "kind": {
+      "default": "fact",
+      "enum": [
+        "fact",
+        "preference",
+        "constraint",
+        "decision"
+      ],
+      "title": "Kind",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "title": "MemoryRememberCommand",
+  "type": "object"
+}
+```
+
+### MemoryRememberResult
+
+| Field | Type | Required |
+|---|---|---|
+| `entry` | `object` | yes |
+
+```json
+{
+  "$defs": {
+    "MemoryItem": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fact",
+            "preference",
+            "constraint",
+            "decision"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemoryItem",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "entry": {
+      "$ref": "#/$defs/MemoryItem"
+    }
+  },
+  "required": [
+    "entry"
+  ],
+  "title": "MemoryRememberResult",
+  "type": "object"
+}
+```
+
+### MemoryListCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `limit` | `integer` | no |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.list",
+      "default": "memory.list",
+      "title": "Type",
+      "type": "string"
+    },
+    "limit": {
+      "default": 20,
+      "maximum": 1000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    }
+  },
+  "title": "MemoryListCommand",
+  "type": "object"
+}
+```
+
+### MemorySearchCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `query` | `string` | yes |
+| `limit` | `integer` | no |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.search",
+      "default": "memory.search",
+      "title": "Type",
+      "type": "string"
+    },
+    "query": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+    },
+    "limit": {
+      "default": 10,
+      "maximum": 1000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "query"
+  ],
+  "title": "MemorySearchCommand",
+  "type": "object"
+}
+```
+
+### MemoryListResult
+
+| Field | Type | Required |
+|---|---|---|
+| `entries` | `array` | yes |
+
+```json
+{
+  "$defs": {
+    "MemoryItem": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fact",
+            "preference",
+            "constraint",
+            "decision"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemoryItem",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/MemoryItem"
+      },
+      "title": "Entries",
+      "type": "array"
+    }
+  },
+  "required": [
+    "entries"
+  ],
+  "title": "MemoryListResult",
+  "type": "object"
+}
+```
+
+### MemoryForgetCommand
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `id` | `integer` | yes |
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "memory.forget",
+      "default": "memory.forget",
+      "title": "Type",
+      "type": "string"
+    },
+    "id": {
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "MemoryForgetCommand",
+  "type": "object"
+}
+```
+
+### MemoryForgetResult
+
+| Field | Type | Required |
+|---|---|---|
+| `deleted` | `boolean` | yes |
+
+```json
+{
+  "properties": {
+    "deleted": {
+      "title": "Deleted",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "deleted"
+  ],
+  "title": "MemoryForgetResult",
   "type": "object"
 }
 ```
@@ -1319,6 +1753,106 @@ Events written to `runs/<run_id>/events.jsonl` and forwarded over IPC to subscri
 }
 ```
 
+### ContextCompactedEvent
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `session_id` | `string` | yes |
+| `run_id` | `string` | yes |
+| `original_tokens` | `integer` | yes |
+| `summary_tokens` | `integer` | yes |
+| `ts` | `string` | yes |
+
+```json
+{
+  "properties": {
+    "type": {
+      "const": "context.compacted",
+      "default": "context.compacted",
+      "title": "Type",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "original_tokens": {
+      "title": "Original Tokens",
+      "type": "integer"
+    },
+    "summary_tokens": {
+      "title": "Summary Tokens",
+      "type": "integer"
+    },
+    "ts": {
+      "title": "Ts",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "run_id",
+    "original_tokens",
+    "summary_tokens",
+    "ts"
+  ],
+  "title": "ContextCompactedEvent",
+  "type": "object"
+}
+```
+
+### SkillInvokedEvent
+
+| Field | Type | Required |
+|---|---|---|
+| `type` | `string` | no |
+| `skill_name` | `string` | yes |
+| `arguments` | `string` | yes |
+| `run_id` | `string` | yes |
+| `ts` | `string` | yes |
+
+```json
+{
+  "properties": {
+    "type": {
+      "const": "skill.invoked",
+      "default": "skill.invoked",
+      "title": "Type",
+      "type": "string"
+    },
+    "skill_name": {
+      "title": "Skill Name",
+      "type": "string"
+    },
+    "arguments": {
+      "title": "Arguments",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "ts": {
+      "title": "Ts",
+      "type": "string"
+    }
+  },
+  "required": [
+    "skill_name",
+    "arguments",
+    "run_id",
+    "ts"
+  ],
+  "title": "SkillInvokedEvent",
+  "type": "object"
+}
+```
+
 ### LogLineEvent
 
 | Field | Type | Required |
@@ -1379,7 +1913,7 @@ Events written to `runs/<run_id>/events.jsonl` and forwarded over IPC to subscri
   "type": "log.line",
   "run_id": "20260516-100000-abc123",
   "level": "INFO",
-  "source": "kama_claude.core.loop",
+  "source": "bt_claude.core.loop",
   "message": "step 1 started",
   "ts": "2026-05-16T10:00:00.001Z"
 }
@@ -1643,3 +2177,7 @@ Events written to `runs/<run_id>/events.jsonl` and forwarded over IPC to subscri
 | -32602 | Invalid Params | Parameter validation failed |
 | -32603 | Internal Error | Handler raised an unhandled exception |
 | -32000 | Application Error | e.g. another run already in progress |
+| -32022 | Context Budget Exceeded | The manual compaction request exceeds the budget |
+| -32030 | Memory Disabled | Project memory is disabled in daemon configuration |
+| -32031 | Memory Unavailable | Project memory storage is temporarily unavailable |
+| -32032 | Memory Quota Exceeded | Delete a project memory before adding a new one |
