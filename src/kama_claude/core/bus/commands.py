@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Discriminator
+from pydantic import BaseModel, ConfigDict, Discriminator
 
 from kama_claude.core.session.model import SessionMode, SessionStatus
 
@@ -100,6 +100,21 @@ class SessionCompactResult(BaseModel):
     saved_tokens: int
 
 
+class SkillListCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["skill.list"] = "skill.list"
+
+
+class SkillListItem(BaseModel):
+    name: str
+    description: str
+    tags: list[str]
+
+
+class SkillListResult(BaseModel):
+    skills: list[SkillListItem]
+
+
 # 根据 type 字段决定命令类型的判别联合
 Command = Annotated[
     PingCommand
@@ -110,6 +125,7 @@ Command = Annotated[
     | SessionGetHistoryCommand
     | SessionCloseCommand
     | PermissionRespondCommand
-    | SessionCompactCommand,
+    | SessionCompactCommand
+    | SkillListCommand,
     Discriminator("type"),
 ]

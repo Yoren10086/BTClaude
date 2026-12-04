@@ -19,7 +19,7 @@ from textual.widget import Widget
 from textual.widgets import Label, Static, TextArea
 
 from kama_claude.core.config import KamaConfig
-from kama_claude.core.skills.loader import SkillLoader
+from kama_claude.core.bus.commands import SkillListResult
 from kama_claude.core.transport.socket_client import IpcError, SocketClient
 
 
@@ -531,19 +531,28 @@ class KamaTuiApp(App[None]):
         prompt.disabled = True
         prompt.border_title = "connecting..."
 
-    # 构建斜杠命令候选列表：内建命令 + 所有已注册 skill
-    def _build_slash_items(self) -> list[tuple[str, str]]:
+    def _build_slash_items(
+        self, catalog: SkillListResult | None = None,
+    ) -> list[tuple[str, str]]:
         items: list[tuple[str, str]] = [("compact", "compress context window")]
-        try:
-            loader = SkillLoader()
-            for skill in loader.list_all_skills():
+        if catalog is not None:
+            reserved = {name for name, _ in items}
+            for skill in catalog.skills:
+                if skill.name in reserved:
+                    continue
                 desc = skill.description.splitlines()[0] if skill.description else ""
                 if len(desc) > 60:
                     desc = desc[:57] + "..."
                 items.append((skill.name, desc))
-        except Exception:
-            pass
         return items
+
+    async def _refresh_skill_catalog(self, client: SocketClient) -> None:
+        self._slash_items = self._build_slash_items()
+        try:
+            result = SkillListResult.model_validate(await client.send_command("skill.list", {}))
+            self._slash_items = self._build_slash_items(result)
+        except (IpcError, OSError, RuntimeError, ValueError):
+            log.debug("Skill catalog unavailable", exc_info=True)
 
     # 根据 / 前缀查询字符串挂载、更新或移除自动补全弹窗
     def on_chat_text_area_slash_changed(self, event: ChatTextArea.SlashChanged) -> None:
@@ -806,6 +815,7 @@ class KamaTuiApp(App[None]):
                 if self._replay_run_id is not None:
                     params["replay_from_run"] = self._replay_run_id
                 await client.send_command("event.subscribe", params)
+                await self._refresh_skill_catalog(client)
                 created = await client.send_command("session.create", {"mode": "chat"})
                 self._session_id = str(created["session_id"])
                 log.info("session created session_id=%s", self._session_id)

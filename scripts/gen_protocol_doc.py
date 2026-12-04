@@ -16,15 +16,20 @@ from kama_claude.core.bus.commands import (
     PongResult,
     SessionCloseCommand,
     SessionCloseResult,
+    SessionCompactCommand,
+    SessionCompactResult,
     SessionCreateCommand,
     SessionCreateResult,
     SessionGetHistoryCommand,
     SessionGetHistoryResult,
     SessionSendMessageCommand,
     SessionSendMessageResult,
+    SkillListCommand,
+    SkillListResult,
 )
 from kama_claude.core.bus.envelope import EventPushEnvelope
 from kama_claude.core.bus.events import (
+    ContextCompactedEvent,
     CoreStartedEvent,
     LlmModelSelectedEvent,
     LlmTokenEvent,
@@ -37,6 +42,7 @@ from kama_claude.core.bus.events import (
     SessionMessageReceivedEvent,
     SessionResumedEvent,
     SessionWaitingForInputEvent,
+    SkillInvokedEvent,
     StepFinishedEvent,
     StepStartedEvent,
     ToolCallFailedEvent,
@@ -159,7 +165,7 @@ def generate() -> str:
         "- Each message is one `\\n`-terminated JSON line (NDJSON)\n",
         "- Commands use JSON-RPC 2.0 (client → server); Events use `kind=event` envelope (server → client)\n\n",
         "## Commands\n\n",
-        "All commands are sent as JSON-RPC 2.0 requests. The `type` field inside `params` is used for routing.\n\n",
+        "Send commands as JSON-RPC 2.0 requests. Set `method` to the command name.\n\n",
         _model_section("PingCommand", PingCommand, ping_req_example),
         "\n",
         _model_section("PongResult", PongResult, pong_resp_example),
@@ -187,6 +193,14 @@ def generate() -> str:
         _model_section("SessionCloseCommand", SessionCloseCommand),
         "\n",
         _model_section("SessionCloseResult", SessionCloseResult),
+        "\n",
+        _model_section("SessionCompactCommand", SessionCompactCommand),
+        "\n",
+        _model_section("SessionCompactResult", SessionCompactResult),
+        "\n",
+        _model_section("SkillListCommand", SkillListCommand),
+        "\n",
+        _model_section("SkillListResult", SkillListResult),
         "\n## Server Push\n\n",
         "Events pushed from daemon to subscribed clients over the same TCP connection.\n\n",
         _model_section("EventPushEnvelope", EventPushEnvelope, event_push_example),
@@ -231,6 +245,10 @@ def generate() -> str:
         _model_section("LlmUsageEvent", LlmUsageEvent,
             {"type": "llm.usage", "run_id": run_id, "input_tokens": 512, "output_tokens": 48,
              "cache_read_input_tokens": 490, "cache_creation_input_tokens": 0, "ts": ts}),
+        "\n",
+        _model_section("ContextCompactedEvent", ContextCompactedEvent),
+        "\n",
+        _model_section("SkillInvokedEvent", SkillInvokedEvent),
         "\n",
         _model_section("LogLineEvent", LogLineEvent,
             {"type": "log.line", "run_id": run_id, "level": "INFO",
@@ -279,13 +297,13 @@ def main() -> None:
         if not output_path.exists():
             print(f"ERROR: {output_path} not found — run: make docs", file=sys.stderr)
             sys.exit(1)
-        if output_path.read_text() != content:
+        if output_path.read_text(encoding="utf-8") != content:
             print(f"ERROR: {output_path} out of sync with code — run: make docs", file=sys.stderr)
             sys.exit(1)
         print(f"OK: {output_path} is up to date.")
     else:
         output_path = Path(args.output)
-        output_path.write_text(content)
+        output_path.write_text(content, encoding="utf-8")
         print(f"Generated {output_path}")
 
 

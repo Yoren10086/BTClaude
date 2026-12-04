@@ -1,8 +1,29 @@
 from __future__ import annotations
 
+import csv
+import io
 import re
+from codecs import BOM_UTF8
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
+
+from kama_claude.core.lexical import lexical_terms, normalized_text
+
+_NAME = re.compile(r"[^\W_]+(?:[-_][^\W_]+)*", re.UNICODE)
+_BODY_LIMIT = 8_000
+_HEADER_LIMIT = 16_000
+
+
+class SkillLoadError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class SkillMetadata:
+    name: str
+    description: str
+    tags: tuple[str, ...] = ()
 
 
 @dataclass
@@ -11,123 +32,154 @@ class Skill:
     description: str
     system_prompt_template: str
     allowed_tools: list[str] = field(default_factory=list)
+    tags: tuple[str, ...] = ()
 
 
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+def _scalar(value: str) -> str:
+    return value.strip().strip('"').strip("'")
 
 
-# 解析 Markdown skill 文件，提取 frontmatter 和正文 system prompt
-def _parse_skill_file(path: Path) -> Skill:
-    text = path.read_text(encoding="utf-8")
-    name = path.stem
-    description = ""
-    allowed_tools: list[str] = []
-    body = text
+def _read_header(file: BinaryIO) -> dict[str, list[str]]:
+    if file.readline(256).removeprefix(BOM_UTF8).strip() != b"---":
+        file.seek(0)
+        return {}
 
-    m = _FRONTMATTER_RE.match(text)
-    if m:
-        front = m.group(1)
-        body = text[m.end():]
-        lines = front.splitlines()
-        i = 0
-        while i < len(lines):
-            line = lines[i]
-            stripped = line.strip()
-            if stripped.startswith("name:"):
-                name = stripped[len("name:"):].strip().strip('"').strip("'")
-            elif stripped.startswith("description:"):
-                val = stripped[len("description:"):].strip().strip('"').strip("'")
-                # YAML 块标量：> (折叠) 或 | (保留换行)，后续缩进行是内容
-                if val in (">", "|"):
-                    fold = val == ">"
-                    parts: list[str] = []
-                    i += 1
-                    while i < len(lines) and (lines[i].startswith(" ") or lines[i].startswith("\t")):
-                        parts.append(lines[i].strip())
-                        i += 1
-                    description = (" ".join(parts) if fold else "\n".join(parts)).strip()
-                    continue
-                else:
-                    description = val
-            elif stripped.startswith("allowed_tools:"):
-                pass
-            elif stripped.startswith("- "):
-                allowed_tools.append(stripped[2:].strip())
-            i += 1
+    fields: dict[str, list[str]] = {}
+    key = ""
+    read = 0
+    while raw_line := file.readline(_HEADER_LIMIT + 1):
+        read += len(raw_line)
+        if read > _HEADER_LIMIT:
+            break
+        line = raw_line.decode("utf-8")
+        if line.strip() == "---":
+            return fields
+        if line[:1].isspace() or line.startswith("- "):
+            if key:
+                fields[key].append(line.strip())
+        else:
+            name, sep, value = line.partition(":")
+            key = name.strip() if sep else ""
+            if key:
+                fields[key] = [value.strip()]
+    raise SkillLoadError("Malformed or oversized Skill frontmatter")
 
+
+def _description(fields: dict[str, list[str]]) -> str:
+    head, *rest = fields.get("description", [""])
+    if head in (">", "|"):
+        return (" " if head == ">" else "\n").join(rest)
+    return _scalar(head)
+
+
+def _list_field(fields: dict[str, list[str]], name: str) -> tuple[str, ...]:
+    head, *rest = fields.get(name, [""])
+    if head.startswith("[") and head.endswith("]"):
+        return tuple(item for part in next(csv.reader([head[1:-1]]), [])
+                     if (item := _scalar(part)))
+    if head:
+        return (_scalar(head),)
+    return tuple(_scalar(line[2:]) for line in rest if line.startswith("- "))
+
+
+def _parse_skill_file(path: Path, name: str | None = None) -> Skill:
+    with path.open("rb") as file:
+        fields = _read_header(file)
+        with io.TextIOWrapper(file, encoding="utf-8-sig") as body_file:
+            body = body_file.read(_BODY_LIMIT + 1)
+        if len(body) > _BODY_LIMIT:
+            raise SkillLoadError("Skill body exceeds 8,000 characters")
     return Skill(
-        name=name,
-        description=description,
+        name=name or _scalar(fields.get("name", [path.stem])[0]),
+        description=_description(fields),
         system_prompt_template=body.strip(),
-        allowed_tools=allowed_tools,
+        allowed_tools=list(_list_field(fields, "allowed_tools")),
+        tags=_list_field(fields, "tags"),
     )
 
 
-# 按三级优先级（项目本地 > 用户全局 > 内建）查找并解析 skill
 class SkillLoader:
     _BUILTIN_DIR = Path(__file__).parent / "builtin"
 
-    # 按优先级查找 skill 文件；未找到返回 None
+    def __init__(self, workspace_root: Path | None = None) -> None:
+        self.workspace_root = (workspace_root or Path.cwd()).resolve()
+        self._roots = (
+            self.workspace_root / ".kama" / "skills",
+            Path("~/.kama/skills").expanduser(),
+            self._BUILTIN_DIR,
+        )
+
+    def _find(self, name: str) -> Path:
+        if not _NAME.fullmatch(name):
+            raise SkillLoadError("Invalid Skill name")
+        for root in self._roots:
+            for path in (root / f"{name}.md", root / name / "SKILL.md"):
+                if path.exists():
+                    resolved = path.resolve()
+                    if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
+                        raise SkillLoadError("Skill file must stay inside its Skill directory")
+                    return resolved
+        raise SkillLoadError(f"Unknown Skill: {name}")
+
+    def load(self, name: str) -> Skill:
+        try:
+            return _parse_skill_file(self._find(name), name)
+        except (OSError, RuntimeError, UnicodeError, csv.Error) as exc:
+            raise SkillLoadError("Unable to read Skill file") from exc
+
     def resolve(self, name: str) -> Skill | None:
-        for path in self._search_paths(name):
-            if path.exists():
-                try:
-                    return _parse_skill_file(path)
-                except Exception:
-                    return None
-        return None
+        try:
+            return self.load(name)
+        except SkillLoadError:
+            return None
 
-    # 返回候选路径列表，同时支持扁平文件（name.md）和目录式（name/SKILL.md）两种格式
-    def _search_paths(self, name: str) -> list[Path]:
-        dirs = [
-            Path(".kama/skills"),
-            Path("~/.kama/skills").expanduser(),
-            self._BUILTIN_DIR,
-        ]
-        paths: list[Path] = []
-        for d in dirs:
-            paths.append(d / f"{name}.md")
-            paths.append(d / name / "SKILL.md")
-        return paths
+    def catalog(self) -> list[SkillMetadata]:
+        names: set[str] = set()
+        for root in self._roots:
+            names.update(path.stem for path in root.glob("*.md"))
+            names.update(path.parent.name for path in root.glob("*/SKILL.md"))
 
-    # 列出所有可用 skill 名称（内建 + 用户全局 + 项目本地，去重后以项目本地覆盖为准）
+        skills = []
+        seen: set[Path] = set()
+        for name in sorted(names):
+            try:
+                path = self._find(name)
+                if path in seen:
+                    continue
+                with path.open("rb") as file:
+                    fields = _read_header(file)
+                seen.add(path)
+                skills.append(
+                    SkillMetadata(name, _description(fields), _list_field(fields, "tags"))
+                )
+            except (SkillLoadError, OSError, RuntimeError, UnicodeError, csv.Error):
+                continue
+        return skills
+
     def list_all(self) -> list[str]:
-        seen: dict[str, None] = {}
-        for d in [
-            self._BUILTIN_DIR,
-            Path("~/.kama/skills").expanduser(),
-            Path(".kama/skills"),
-        ]:
-            if d.exists():
-                for f in sorted(d.glob("*.md")):
-                    seen[f.stem] = None
-                for f in sorted(d.glob("*/SKILL.md")):
-                    seen[f.parent.name] = None
-        return list(seen)
+        return [skill.name for skill in self.catalog()]
 
-    # 列出所有可用 Skill 对象（含描述），项目本地覆盖同名内建
     def list_all_skills(self) -> list[Skill]:
-        seen: dict[str, Skill] = {}
-        for d in [
-            self._BUILTIN_DIR,
-            Path("~/.kama/skills").expanduser(),
-            Path(".kama/skills"),
-        ]:
-            if d.exists():
-                for f in sorted(d.glob("*.md")):
-                    try:
-                        skill = _parse_skill_file(f)
-                        seen[skill.name] = skill
-                    except Exception:
-                        pass
-                for f in sorted(d.glob("*/SKILL.md")):
-                    try:
-                        skill = _parse_skill_file(f)
-                        seen[skill.name] = skill
-                    except Exception:
-                        pass
-        return list(seen.values())
+        return [skill for name in self.list_all() if (skill := self.resolve(name)) is not None]
 
-    # 将 $ARGUMENTS 替换为用户传入的参数字符串
+    def match(self, query: str, limit: int = 5) -> list[SkillMetadata]:
+        normalized = normalized_text(query)
+        terms = lexical_terms(query)
+        if not terms or limit < 1:
+            return []
+        ranked = []
+        for skill in self.catalog():
+            name = re.escape(normalized_text(skill.name))
+            score = (
+                bool(re.search(rf"(?<![a-z0-9_]){name}(?![a-z0-9_])", normalized)),
+                len(terms & lexical_terms(skill.name)),
+                len(terms & lexical_terms(" ".join(skill.tags))),
+                len(terms & lexical_terms(skill.description)),
+            )
+            if any(score):
+                ranked.append((score, skill))
+        ranked.sort(key=lambda item: (*(-value for value in item[0]), item[1].name))
+        return [skill for _, skill in ranked[:limit]]
+
     def render_prompt(self, skill: Skill, arguments: str) -> str:
         return skill.system_prompt_template.replace("$ARGUMENTS", arguments)

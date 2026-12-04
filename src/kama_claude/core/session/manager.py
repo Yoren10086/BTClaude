@@ -13,14 +13,12 @@ from kama_claude.core.bus.events import (
     SessionMessageReceivedEvent,
     SessionResumedEvent,
     SessionWaitingForInputEvent,
-    SkillInvokedEvent,
 )
 from kama_claude.core.events.bus import EventBus
 from kama_claude.core.llm.base import CONTEXT_BUDGET_EXCEEDED, ContextBudgetExceeded
 from kama_claude.core.runs import new_run_id
 from kama_claude.core.session.model import Session, SessionMode
 from kama_claude.core.session.store import SessionStore
-from kama_claude.core.skills.loader import SkillLoader
 
 if TYPE_CHECKING:
     from kama_claude.core.config import CompactionConfig
@@ -55,7 +53,6 @@ class SessionManager:
         self._compaction = compaction
         self._sessions: dict[str, Session] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        self._skill_loader = SkillLoader()
 
     # 创建新 session 并写入 meta.json
     async def create(self, mode: SessionMode, title: str = "") -> Session:
@@ -103,36 +100,12 @@ class SessionManager:
             session.updated_at = _now()
             self._store.write_meta(session)
 
-            # Skill 解析：检测 "/" 前缀，展开为系统提示覆盖和工具白名单
-            goal = content
-            system_prompt_override: str | None = None
-            tool_whitelist: list[str] | None = None
-            if content.startswith("/"):
-                parts = content[1:].split(None, 1)
-                skill_name = parts[0]
-                arguments = parts[1] if len(parts) > 1 else ""
-                skill = self._skill_loader.resolve(skill_name)
-                if skill is not None:
-                    goal = self._skill_loader.render_prompt(skill, arguments)
-                    system_prompt_override = skill.system_prompt_template
-                    tool_whitelist = skill.allowed_tools or None
-                    await self._bus.publish(
-                        SkillInvokedEvent(
-                            skill_name=skill_name,
-                            arguments=arguments,
-                            run_id=run_id,
-                            ts=_now(),
-                        )
-                    )
-
             runner = self._runner_factory()
             await runner.run_and_capture(
-                goal,
+                content,
                 run_id=run_id,
                 session=session,
                 store=self._store,
-                system_prompt_override=system_prompt_override,
-                tool_whitelist=tool_whitelist,
             )
 
             session.updated_at = _now()

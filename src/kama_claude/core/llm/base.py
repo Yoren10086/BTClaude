@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from inspect import iscoroutinefunction
 from typing import Protocol
 
 from kama_claude.core.events.bus import EventBus
@@ -47,7 +48,7 @@ def model_request_limits(model: str, context_window: int | None = None) -> Reque
 def provider_request_limits(provider: LLMProvider) -> RequestLimits:
     # Keep chat-only providers usable for callers that do not specify a model window.
     get_limits = getattr(provider, "request_limits", None)
-    limits = get_limits() if callable(get_limits) else None
+    limits = get_limits() if callable(get_limits) and not iscoroutinefunction(get_limits) else None
     return limits if isinstance(limits, RequestLimits) else RequestLimits()
 
 

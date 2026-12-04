@@ -30,6 +30,7 @@ from kama_claude.core.tools.registry import ToolRegistry
 if TYPE_CHECKING:
     from kama_claude.core.llm.base import LLMProvider
     from kama_claude.core.permissions.manager import PermissionManager
+    from kama_claude.core.skills.loader import SkillLoader
 
 _profile_loader = AgentProfileLoader()
 
@@ -95,6 +96,7 @@ class SpawnAgentTool(BaseTool):
         session_id: str,
         depth: int = 0,
         compaction: CompactionConfig | None = None,
+        skill_loader: SkillLoader | None = None,
     ) -> None:
         self._provider = provider
         self._parent_bus = parent_bus
@@ -106,6 +108,7 @@ class SpawnAgentTool(BaseTool):
         self._session_id = session_id
         self._depth = depth
         self._compaction = compaction
+        self._skill_loader = skill_loader
 
     # 派生子 agent，前台时阻塞直到完成并返回结果，后台时立即返回 run_id
     async def invoke(self, params: dict[str, object]) -> ToolResult:
@@ -146,6 +149,7 @@ class SpawnAgentTool(BaseTool):
             permission_manager=self._permission_manager,
             session_id=self._session_id,
             compaction=self._compaction,
+            skill_loader=self._skill_loader,
         )
 
         await self._parent_bus.publish(
@@ -270,6 +274,7 @@ class SpawnAgentTool(BaseTool):
                 session_id=self._session_id,
                 depth=self._depth + 1,
                 compaction=self._compaction,
+                skill_loader=self._skill_loader,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)

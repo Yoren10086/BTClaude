@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from kama_claude.core.skills.tool import SkillActivation
 
 
 @dataclass
@@ -24,6 +27,7 @@ class ExecutionContext:
     current_user_index: int = field(default=0, init=False)
     skill_candidates: list[str] = field(default_factory=list)
     recalled_memories: list[str] = field(default_factory=list)
+    active_skill: SkillActivation | None = None
 
     # 初始化消息历史，优先使用 session 完整回放内容
     def __post_init__(self) -> None:
@@ -46,7 +50,13 @@ class ExecutionContext:
 
     # 返回当前 run 的 system prompt；有 override 时跳过 base，直接注入记忆层
     def system_prompt(self, base: str) -> str:
-        parts = [self.system_prompt_override if self.system_prompt_override else base]
+        active_skill = self.active_skill
+        parts = [self.system_prompt_override or base]
+        if active_skill is not None:
+            if active_skill.explicit:
+                parts = [active_skill.prompt]
+            else:
+                parts.append("\n\n## Active Skill\n" + active_skill.prompt)
         if self.global_context.strip():
             parts.append("\n\n## Global Context\n" + self.global_context.strip())
         if self.project_context.strip():

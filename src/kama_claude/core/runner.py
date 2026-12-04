@@ -20,6 +20,8 @@ from kama_claude.core.permissions.manager import PermissionManager
 from kama_claude.core.runs import RUNS_DIR, new_run_id
 from kama_claude.core.session.model import Session
 from kama_claude.core.session.store import SessionStore
+from kama_claude.core.skills.loader import SkillLoader
+from kama_claude.core.skills.tool import SkillActivation
 from kama_claude.core.subagent.registry import BackgroundTaskRegistry
 from kama_claude.core.subagent.tool import AgentResultTool, SpawnAgentTool
 from kama_claude.core.task.manager import TaskManager
@@ -63,6 +65,7 @@ class AgentRunner:
         trace: TraceWriter | None = None,
         permission_manager: PermissionManager | None = None,
         mcp_manager: McpServerManager | None = None,
+        skill_loader: SkillLoader | None = None,
     ) -> None:
         self._config = config
         self._bus = bus
@@ -72,6 +75,7 @@ class AgentRunner:
         self._trace = trace
         self._permission_manager = permission_manager
         self._mcp_manager = mcp_manager
+        self._skill_loader = skill_loader or SkillLoader()
         # 跨 run 共享的后台 subagent 任务注册表
         self._task_registry = BackgroundTaskRegistry()
 
@@ -125,6 +129,7 @@ class AgentRunner:
                         session_id=session_id,
                         depth=0,
                         compaction=self._config.compaction,
+                        skill_loader=self._skill_loader,
                     )
                 )
             if _ok("agent_result"):
@@ -162,7 +167,7 @@ class AgentRunner:
         run_path.mkdir(parents=True, exist_ok=True)
 
         global_ctx = load_context_file(Path("~/.kama/context.md").expanduser())
-        project_ctx = load_context_file(Path(".kama/context.md"))
+        project_ctx = load_context_file(self._skill_loader.workspace_root / ".kama/context.md")
 
         task_manager = TaskManager(run_path / ".tasks")
 
@@ -179,6 +184,7 @@ class AgentRunner:
             global_context=global_ctx,
             project_context=project_ctx,
             system_prompt_override=system_prompt_override,
+            active_skill=self._resolve_explicit_skill(goal),
         )
 
         async with EventWriter(run_path / "events.jsonl") as writer:
@@ -219,6 +225,7 @@ class AgentRunner:
                     permission_manager=self._permission_manager,
                     compaction=self._config.compaction,
                     session_id=session_id_str,
+                    skill_loader=self._skill_loader,
                 )
                 await loop.run(context)
             except asyncio.CancelledError:
@@ -253,3 +260,16 @@ class AgentRunner:
             result=context.result,
             reason=context.reason,
         )
+
+    def _resolve_explicit_skill(self, goal: str) -> SkillActivation | None:
+        if not goal.startswith("/"):
+            return None
+        parts = goal[1:].split(None, 1)
+        if not parts:
+            return None
+        skill = self._skill_loader.resolve(parts[0])
+        if skill is None:
+            return None
+        arguments = parts[1] if len(parts) == 2 else ""
+        prompt = self._skill_loader.render_prompt(skill, arguments)
+        return SkillActivation(skill, arguments, prompt, explicit=True)

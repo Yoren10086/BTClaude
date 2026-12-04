@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from kama_claude.core.bus.events import ContextCompactedEvent, StepFinishedEvent, StepStartedEvent
+from kama_claude.core.bus.events import (
+    ContextCompactedEvent,
+    StepFinishedEvent,
+    StepStartedEvent,
+    ToolCallFailedEvent,
+)
 from kama_claude.core.compact.budget import prepare_request
 from kama_claude.core.config import CompactionConfig
 from kama_claude.core.context import ExecutionContext, tool_result_block
@@ -17,11 +23,13 @@ from kama_claude.core.llm.base import (
     provider_request_limits,
 )
 from kama_claude.core.llm.types import LlmResponse
+from kama_claude.core.skills.tool import LoadSkillTool
 from kama_claude.core.tools.invocation import invoke_tool
 from kama_claude.core.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
     from kama_claude.core.permissions.manager import PermissionManager
+    from kama_claude.core.skills.loader import SkillLoader
 
 
 log = logging.getLogger(__name__)
@@ -40,6 +48,7 @@ class AgentLoop:
         permission_manager: PermissionManager | None = None,
         compaction: CompactionConfig | None = None,
         session_id: str = "",
+        skill_loader: SkillLoader | None = None,
     ) -> None:
         self._provider = provider
         self._registry = registry
@@ -47,12 +56,28 @@ class AgentLoop:
         self._permission_manager = permission_manager
         self._compaction = compaction or CompactionConfig()
         self._session_id = session_id
+        self._skill_loader = skill_loader
 
     # 驱动 plan→act→observe 循环直到上下文终止；CancelledError 向上传播
     async def run(self, context: ExecutionContext) -> None:
         limits = provider_request_limits(self._provider)
         summarized_groups = 0
+        base_registry = self._registry.restricted(exclude={"load_skill"})
+        if context.active_skill is not None:
+            await context.active_skill.announce(self._bus, context.run_id)
+        elif self._skill_loader is not None:
+            context.skill_candidates = [
+                json.dumps({"name": skill.name, "description": skill.description[:200]},
+                           ensure_ascii=False)
+                for skill in self._skill_loader.match(context.goal)
+            ]
+            base_registry.register(LoadSkillTool(self._skill_loader, context, self._bus))
+
         while not context.is_done():
+            active = context.active_skill
+            registry = base_registry if active is None else base_registry.restricted(
+                active.skill.allowed_tools or None, exclude={"load_skill"}
+            )
             context.step += 1
             await self._bus.publish(
                 StepStartedEvent(run_id=context.run_id, step=context.step, ts=_now())
@@ -60,7 +85,7 @@ class AgentLoop:
 
             # [plan] call LLM — API errors terminate the run
             try:
-                request = prepare_request(context, self._registry, limits, self._compaction)
+                request = prepare_request(context, registry, limits, self._compaction)
                 if request.summarized_groups > summarized_groups:
                     summarized_groups = request.summarized_groups
                     await self._bus.publish(ContextCompactedEvent(
@@ -105,7 +130,7 @@ class AgentLoop:
                     {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.input}
                 )
             try:
-                results = await self._execute_tools(context, response)
+                results = await self._execute_tools(context, response, registry)
             except asyncio.CancelledError:
                 context.mark_failed("cancelled")
                 raise
@@ -123,13 +148,25 @@ class AgentLoop:
             )
 
     async def _execute_tools(
-        self, context: ExecutionContext, response: LlmResponse
+        self, context: ExecutionContext, response: LlmResponse, registry: ToolRegistry
     ) -> list[dict[str, object]]:
+        if len(response.tool_calls) > 1 and any(
+            call.name == "load_skill" for call in response.tool_calls
+        ):
+            message = (
+                "Error: load_skill must be the only tool call in its batch. Retry it on its own."
+            )
+            for call in response.tool_calls:
+                await self._bus.publish(ToolCallFailedEvent(
+                    run_id=context.run_id, tool_use_id=call.id, tool_name=call.name,
+                    error_class="schema_error", error_message=message, elapsed_ms=0, ts=_now(),
+                ))
+            return [tool_result_block(call.id, message, True) for call in response.tool_calls]
         results = []
         for call in response.tool_calls:
             if response.stop_reason == "tool_use":
                 result = await invoke_tool(
-                    self._registry, call, self._bus, context.run_id,
+                    registry, call, self._bus, context.run_id,
                     permission_manager=self._permission_manager,
                     session_id=self._session_id,
                 )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from kama_claude.core.tools.base import BaseTool
 
 
@@ -14,6 +16,15 @@ class ToolRegistry:
     # 按名称查找工具，不存在返回 None
     def get(self, name: str) -> BaseTool | None:
         return self._tools.get(name)
+
+    def restricted(
+        self, allowed: Collection[str] | None = None, *, exclude: Collection[str] = ()
+    ) -> ToolRegistry:
+        registry = ToolRegistry()
+        for name, tool in self._tools.items():
+            if (allowed is None or name in allowed) and name not in exclude:
+                registry.register(tool)
+        return registry
 
     # 返回所有工具的 Anthropic 格式 schema 列表
     def tool_schemas(self) -> list[dict[str, object]]:

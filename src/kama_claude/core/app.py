@@ -32,6 +32,9 @@ from kama_claude.core.bus.commands import (
     SessionGetHistoryResult,
     SessionSendMessageCommand,
     SessionSendMessageResult,
+    SkillListCommand,
+    SkillListItem,
+    SkillListResult,
 )
 from kama_claude.core.bus.envelope import EventPushEnvelope
 from kama_claude.core.config import KamaConfig, get_config
@@ -44,6 +47,7 @@ from kama_claude.core.permissions.storage import load_policy_file
 from kama_claude.core.runner import AgentRunner
 from kama_claude.core.runs import events_file, new_run_id
 from kama_claude.core.session import SessionManager, SessionStore
+from kama_claude.core.skills.loader import SkillLoader
 from kama_claude.core.trace.record import TraceRecord
 from kama_claude.core.trace.writer import TraceWriter
 from kama_claude.core.transport.ipc_broadcaster import IpcEventBroadcaster
@@ -67,6 +71,7 @@ class CoreApp:
         self._sessions: SessionManager | None = None
         self._permission_manager: PermissionManager | None = None
         self._mcp_manager: McpServerManager | None = None
+        self._skill_loader: SkillLoader | None = None
 
     # 处理 core.ping 请求，返回服务版本、运行时长和接收时间
     async def _ping_handler(self, params: dict[str, Any]) -> PongResult:
@@ -154,6 +159,15 @@ class CoreApp:
         await self._sessions.close(cmd.session_id)
         return SessionCloseResult(status="closed")
 
+    async def _skill_list_handler(self, params: dict[str, Any]) -> SkillListResult:
+        SkillListCommand.model_validate(params)
+        assert self._skill_loader is not None
+        skills = self._skill_loader.catalog()
+        return SkillListResult(skills=[
+            SkillListItem(name=skill.name, description=skill.description, tags=list(skill.tags))
+            for skill in skills
+        ])
+
     # 注册客户端事件订阅，可选先回放 events.jsonl 历史再接收实时流
     async def _subscribe_handler(self, params: dict[str, Any]) -> EventSubscribeResult:
         cmd = EventSubscribeCommand.model_validate(params)
@@ -208,6 +222,7 @@ class CoreApp:
     # 启动守护进程：加载配置、初始化日志、启动 trace、启动 TCP 服务器，并等待退出信号
     async def run(self) -> None:
         self._start_time = time.monotonic()
+        self._skill_loader = SkillLoader(Path.cwd())
         self._config = get_config()
         setup_logging(self._config)
 
@@ -250,6 +265,7 @@ class CoreApp:
                 trace=self._trace,
                 permission_manager=self._permission_manager,
                 mcp_manager=self._mcp_manager,
+                skill_loader=self._skill_loader,
             ),
             bus=self._bus,
             provider=compact_provider,
@@ -271,6 +287,7 @@ class CoreApp:
         server.register("session.close", self._session_close_handler)
         server.register("permission.respond", self._permission_respond_handler)
         server.register("session.compact", self._session_compact_handler)
+        server.register("skill.list", self._skill_list_handler)
 
         addr = await server.start()
         logger.info("kama-core %s listening addr=%s", kama_claude.__version__, addr)
