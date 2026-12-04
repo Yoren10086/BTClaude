@@ -20,6 +20,10 @@ class ExecutionContext:
     result: str = ""
     # skill 或 subagent 角色可覆盖默认 system prompt
     system_prompt_override: str | None = None
+    new_messages: list[dict[str, Any]] = field(default_factory=list, init=False)
+    current_user_index: int = field(default=0, init=False)
+    skill_candidates: list[str] = field(default_factory=list)
+    recalled_memories: list[str] = field(default_factory=list)
 
     # 初始化消息历史，优先使用 session 完整回放内容
     def __post_init__(self) -> None:
@@ -27,6 +31,18 @@ class ExecutionContext:
             self.messages = [dict(m) for m in self.prefill_messages]
         elif not self.messages:
             self.messages.append({"role": "user", "content": self.goal})
+        self.current_user_index = len(self.messages) - 1
+
+    def record_exchange(
+        self, assistant_blocks: list[dict[str, object]], results: list[dict[str, object]]
+    ) -> None:
+        group: list[dict[str, Any]] = []
+        if assistant_blocks:
+            group.append({"role": "assistant", "content": assistant_blocks})
+        if results:
+            group.append({"role": "user", "content": results})
+        self.messages.extend(group)
+        self.new_messages.extend(group)
 
     # 返回当前 run 的 system prompt；有 override 时跳过 base，直接注入记忆层
     def system_prompt(self, base: str) -> str:
@@ -51,13 +67,7 @@ class ExecutionContext:
     def add_tool_result(
         self, tool_use_id: str, content: str, is_error: bool = False
     ) -> None:
-        block: dict[str, Any] = {
-            "type": "tool_result",
-            "tool_use_id": tool_use_id,
-            "content": content,
-        }
-        if is_error:
-            block["is_error"] = True
+        block = tool_result_block(tool_use_id, content, is_error)
 
         last = self.messages[-1] if self.messages else None
         if (
@@ -83,3 +93,14 @@ class ExecutionContext:
     def mark_failed(self, reason: str) -> None:
         self.status = "failed"
         self.reason = reason
+
+
+def tool_result_block(tool_use_id: str, content: str, is_error: bool) -> dict[str, object]:
+    block: dict[str, object] = {
+        "type": "tool_result",
+        "tool_use_id": tool_use_id,
+        "content": content,
+    }
+    if is_error:
+        block["is_error"] = True
+    return block

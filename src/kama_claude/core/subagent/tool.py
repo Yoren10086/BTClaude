@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from kama_claude.core.agents.loader import AgentProfile, AgentProfileLoader
 from kama_claude.core.bus.events import SubagentFinishedEvent, SubagentStartedEvent
+from kama_claude.core.config import CompactionConfig
 from kama_claude.core.context import ExecutionContext
 from kama_claude.core.events.bus import EventBus
 from kama_claude.core.events.writer import EventWriter
@@ -93,6 +94,7 @@ class SpawnAgentTool(BaseTool):
         runs_dir: Path,
         session_id: str,
         depth: int = 0,
+        compaction: CompactionConfig | None = None,
     ) -> None:
         self._provider = provider
         self._parent_bus = parent_bus
@@ -103,6 +105,7 @@ class SpawnAgentTool(BaseTool):
         self._runs_dir = runs_dir
         self._session_id = session_id
         self._depth = depth
+        self._compaction = compaction
 
     # 派生子 agent，前台时阻塞直到完成并返回结果，后台时立即返回 run_id
     async def invoke(self, params: dict[str, object]) -> ToolResult:
@@ -142,6 +145,7 @@ class SpawnAgentTool(BaseTool):
             child_bus,
             permission_manager=self._permission_manager,
             session_id=self._session_id,
+            compaction=self._compaction,
         )
 
         await self._parent_bus.publish(
@@ -265,6 +269,7 @@ class SpawnAgentTool(BaseTool):
                 runs_dir=self._runs_dir,
                 session_id=self._session_id,
                 depth=self._depth + 1,
+                compaction=self._compaction,
             )
             if _allowed("spawn_agent"):
                 registry.register(nested)

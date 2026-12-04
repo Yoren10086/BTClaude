@@ -54,31 +54,31 @@ class SessionStore:
         content: MessageContent,
         run_id: str | None = None,
     ) -> None:
-        row: dict[str, Any] = {"ts": _now(), "role": role, "content": content}
-        if run_id is not None:
-            row["run_id"] = run_id
-        path = self.session_dir(sid)
-        path.mkdir(parents=True, exist_ok=True)
-        with (path / "thread.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self.append_messages(sid, [{"role": role, "content": content}], run_id)
 
     # 批量追加一次 run 新产生的消息到 thread.jsonl
     def append_messages(
         self,
         sid: str,
         messages: list[dict[str, Any]],
-        run_id: str,
+        run_id: str | None,
     ) -> None:
-        for msg in messages:
-            self.append_message(
-                sid,
-                role=str(msg["role"]),
-                content=msg["content"],
-                run_id=run_id,
-            )
+        if not messages:
+            return
+        fields = {"run_id": run_id} if run_id is not None else {}
+        rows = [
+            json.dumps({"ts": _now(), **msg, **fields}, ensure_ascii=False) + "\n"
+            for msg in messages
+        ]
+        path = self.session_dir(sid)
+        path.mkdir(parents=True, exist_ok=True)
+        with (path / "thread.jsonl").open("a", encoding="utf-8") as f:
+            f.write("".join(rows))
 
     # 读取完整 thread 并返回可直接传给 Anthropic 的 messages
     def read_messages(self, sid: str) -> list[dict[str, Any]]:
+        from kama_claude.core.compact.budget import complete_groups
+
         path = self.session_dir(sid) / "thread.jsonl"
         if not path.exists():
             return []
@@ -103,31 +103,7 @@ class SessionStore:
                 continue
             messages.append({"role": role, "content": row.get("content", "")})
 
-        messages = self._trim_orphan_tool_use(messages)
-        from kama_claude.core.compact.budget import truncate_tool_results
-        return truncate_tool_results(messages)
-
-    # 裁掉尾部未配对 tool_use 以及其后的消息，避免 Anthropic messages.invalid
-    def _trim_orphan_tool_use(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        pending: set[str] = set()
-        last_balanced = 0
-        for idx, msg in enumerate(messages, start=1):
-            content = msg.get("content")
-            if isinstance(content, list):
-                if msg.get("role") == "assistant":
-                    for block in content:
-                        if block.get("type") == "tool_use":
-                            pending.add(str(block.get("id", "")))
-                elif msg.get("role") == "user":
-                    for block in content:
-                        if block.get("type") == "tool_result":
-                            pending.discard(str(block.get("tool_use_id", "")))
-            if not pending:
-                last_balanced = idx
-        if pending:
-            logger.warning("trim orphan tool_use blocks from thread")
-            return messages[:last_balanced]
-        return messages
+        return [message for group in complete_groups(messages) for message in group]
 
     # 将压缩后的消息对覆盖写入 thread.jsonl，原文件备份为 thread_<ts>.jsonl.bak
     def write_compacted(self, sid: str, messages: list[dict[str, Any]]) -> None:

@@ -969,6 +969,12 @@ class KamaTuiApp(App[None]):
                     f"[bold green]✓ completed[/bold green]  [dim]{steps} steps[/dim]",
                     classes="run-ok",
                 ))
+            elif reason == "context_budget_exceeded":
+                self._append(Static(
+                    "[bold red]✗ Context budget exceeded[/bold red]  "
+                    "Shorten your input or use /compact to summarize the existing history.",
+                    classes="run-err",
+                ))
             else:
                 detail = f"  [dim]{reason}[/dim]" if reason else ""
                 self._append(Static(

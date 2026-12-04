@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from kama_claude.core.bus.events import RunFinishedEvent, RunStartedEvent
-from kama_claude.core.compact.compactor import Compactor
 from kama_claude.core.config import KamaConfig
 from kama_claude.core.context import ExecutionContext
 from kama_claude.core.events.bus import EventBus, EventHandler
@@ -125,6 +124,7 @@ class AgentRunner:
                         runs_dir=runs_dir,
                         session_id=session_id,
                         depth=0,
+                        compaction=self._config.compaction,
                     )
                 )
             if _ok("agent_result"):
@@ -180,7 +180,6 @@ class AgentRunner:
             project_context=project_ctx,
             system_prompt_override=system_prompt_override,
         )
-        prefill_len = len(history)
 
         async with EventWriter(run_path / "events.jsonl") as writer:
             writer.subscribe(bus)
@@ -189,7 +188,8 @@ class AgentRunner:
             cancelled = False
             try:
                 provider: LLMProvider = self._provider or AnthropicProvider(
-                    self._config.llm.default_model
+                    self._config.llm.default_model,
+                    context_window=self._config.llm.context_window,
                 )
                 if self._trace is not None:
                     provider = TracingProvider(
@@ -214,17 +214,10 @@ class AgentRunner:
                     session_id=session_id_str,
                     tool_whitelist=tool_whitelist,
                 )
-                session_dir = (
-                    store.session_dir(session.id)
-                    if session is not None and store is not None
-                    else run_path
-                )
-                compactor = Compactor(bus, session_dir, session_id_str)
                 loop = AgentLoop(
                     provider, registry, bus,
                     permission_manager=self._permission_manager,
-                    compactor=compactor,
-                    compact_threshold=self._config.compaction.auto_threshold,
+                    compaction=self._config.compaction,
                     session_id=session_id_str,
                 )
                 await loop.run(context)
@@ -239,6 +232,9 @@ class AgentRunner:
                 if not context.is_done():
                     context.mark_failed("llm_error")
 
+            if session is not None and store is not None:
+                store.append_messages(session.id, context.new_messages, run_id=run_id)
+
             await bus.publish(
                 RunFinishedEvent(
                     run_id=run_id,
@@ -248,9 +244,6 @@ class AgentRunner:
                     ts=_now(),
                 )
             )
-
-        if session is not None and store is not None:
-            store.append_messages(session.id, context.messages[prefill_len:], run_id=run_id)
 
         if cancelled:
             raise asyncio.CancelledError()

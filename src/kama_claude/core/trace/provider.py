@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.base import LLMProvider
+from kama_claude.core.llm.base import LLMProvider, RequestLimits, provider_request_limits
 from kama_claude.core.llm.types import LlmResponse
 from kama_claude.core.trace.record import TraceRecord
 from kama_claude.core.trace.writer import TraceWriter
@@ -28,6 +28,9 @@ class TracingProvider:
         self._inner = inner
         self._trace = trace
         self._include_payload = include_payload
+
+    def request_limits(self) -> RequestLimits:
+        return provider_request_limits(self._inner)
 
     # 记录 CORE→LLM 请求，调用真实 provider，记录 LLM→CORE 响应（含延迟）
     async def chat(

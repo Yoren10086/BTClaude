@@ -7,7 +7,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from kama_claude.core.bus.events import ContextCompactedEvent
+from kama_claude.core.compact.budget import (
+    estimate_request,
+    history_turns,
+    summarize_group,
+    truncate_tool_results,
+)
+from kama_claude.core.config import CompactionConfig
 from kama_claude.core.events.bus import EventBus
+from kama_claude.core.llm.base import ContextBudgetExceeded, provider_request_limits
 
 if TYPE_CHECKING:
     from kama_claude.core.context import ExecutionContext
@@ -44,6 +52,8 @@ discovered during the run.
 Be concise. Omit reasoning steps and intermediate attempts. Keep conclusions.\
 """
 
+_SUMMARY_SYSTEM = "You are a helpful assistant that summarizes conversations."
+
 
 # 返回当前 UTC 时间的简短时间戳字符串（用于文件名）
 def _ts_compact() -> str:
@@ -64,10 +74,14 @@ class CompactionResult:
 
 class Compactor:
     # 初始化压缩器，绑定事件总线、session 目录和 session ID
-    def __init__(self, bus: EventBus, session_dir: Path, session_id: str) -> None:
+    def __init__(
+        self, bus: EventBus, session_dir: Path, session_id: str,
+        *, config: CompactionConfig | None = None,
+    ) -> None:
         self._bus = bus
         self._session_dir = session_dir
         self._session_id = session_id
+        self._config = config or CompactionConfig()
 
     # 压缩 ExecutionContext.messages，就地替换消息列表并写 summary 文件
     async def compact(
@@ -110,18 +124,31 @@ class Compactor:
     ) -> CompactionResult | None:
         from kama_claude.core.events.bus import EventBus as _Bus
 
-        original_estimate = sum(
-            len(str(m.get("content", ""))) for m in messages
-        ) // 4  # 粗略 token 估算（字符数 / 4）
-
-        history_text = _messages_to_text(messages)
+        original_estimate = estimate_request("", messages, [])
         prompt = _COMPACT_PROMPT
         if focus.strip():
             prompt += f"\n\nIMPORTANT: Pay special attention to: {focus.strip()}"
 
-        compress_request: list[dict[str, object]] = [
-            {"role": "user", "content": f"{prompt}\n\n---\n\n{history_text}"}
-        ]
+        turns = history_turns(truncate_tool_results(
+            messages, self._config.tool_result_limit, self._config.tool_result_keep,
+        ))
+        history = [_messages_to_text(turn) for turn in turns]
+        limit = provider_request_limits(provider).input_limit
+
+        def request() -> list[dict[str, Any]]:
+            history_text = "\n\n".join(history)
+            return [{"role": "user", "content": f"{prompt}\n\n---\n\n{history_text}"}]
+
+        compress_request = request()
+        for index, turn in enumerate(turns):
+            if estimate_request(_SUMMARY_SYSTEM, compress_request, []) <= limit:
+                break
+            excerpt = summarize_group(turn)
+            if len(excerpt) < len(history[index]):
+                history[index] = excerpt
+                compress_request = request()
+        if estimate_request(_SUMMARY_SYSTEM, compress_request, []) > limit:
+            raise ContextBudgetExceeded("Conversation and summary instructions exceed the budget")
 
         try:
             silent_bus = _Bus()
@@ -131,8 +158,10 @@ class Compactor:
                 bus=silent_bus,
                 run_id="compact",
                 step=0,
-                system="You are a helpful assistant that summarizes conversations.",
+                system=_SUMMARY_SYSTEM,
             )
+        except ContextBudgetExceeded:
+            raise
         except Exception:
             logger.exception("compactor: LLM call failed, skipping compaction")
             return None

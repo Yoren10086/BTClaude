@@ -233,7 +233,9 @@ class CoreApp:
         sessions_root = Path("~/.kama/sessions").expanduser()
         store = SessionStore(sessions_root)
         assert self._config is not None
-        compact_provider = AnthropicProvider(self._config.llm.default_model)
+        compact_provider = AnthropicProvider(
+            self._config.llm.default_model, context_window=self._config.llm.context_window
+        )
 
         self._mcp_manager = McpServerManager()
         if self._config.mcp.servers:
@@ -251,6 +253,7 @@ class CoreApp:
             ),
             bus=self._bus,
             provider=compact_provider,
+            compaction=self._config.compaction,
         )
 
         server = SocketServer(

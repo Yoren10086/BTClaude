@@ -11,13 +11,13 @@ import httpx
 
 from kama_claude.core.bus.events import LlmModelSelectedEvent, LlmTokenEvent, LlmUsageEvent
 from kama_claude.core.events.bus import EventBus
+from kama_claude.core.llm.base import (
+    DEFAULT_SYSTEM_PROMPT,
+    ContextBudgetExceeded,
+    RequestLimits,
+    model_request_limits,
+)
 from kama_claude.core.llm.types import LlmResponse, ToolCallBlock, UsageStats
-
-_MODEL_CONTEXT_WINDOWS: dict[str, int] = {
-    "claude-sonnet-4-6": 200_000,
-    "claude-haiku-4-5-20251001": 200_000,
-    "claude-opus-4-7": 200_000,
-}
 
 _MAX_STREAM_RETRIES = 3
 _RETRY_BACKOFF_S = (1.0, 2.0, 4.0)
@@ -26,15 +26,15 @@ log = logging.getLogger(__name__)
 
 
 # 返回指定模型的最大 context window token 数
-def _context_window(model: str) -> int:
-    return _MODEL_CONTEXT_WINDOWS.get(model, 200_000)
-
-
-_SYSTEM_PROMPT = (
-    "You are a helpful AI assistant. "
-    "Use the available tools to complete the user's goal. "
-    "When the goal is fully achieved, respond with a final answer and do not call any more tools."
-)
+def _is_context_error(exc: anthropic.APIStatusError) -> bool:
+    message = str(exc).lower()
+    return exc.status_code == 413 or (
+        exc.status_code in (400, 422)
+        and any(marker in message for marker in (
+            "prompt is too long", "input is too long", "maximum context length",
+            "context_length_exceeded", "context window", "context length", "too many tokens",
+        ))
+    )
 
 
 # 返回当前 UTC 时间的 ISO 8601 字符串
@@ -44,7 +44,10 @@ def _now() -> str:
 
 class AnthropicProvider:
     # 初始化 Anthropic 客户端；client 可在测试时注入以跳过 API key 检查
-    def __init__(self, model: str, client: Any = None) -> None:
+    def __init__(
+        self, model: str, client: Any = None, *, context_window: int | None = None
+    ) -> None:
+        self._limits = model_request_limits(model, context_window)
         if client is None:
             api_key = os.environ.get("ANTHROPIC_API_KEY")
             if not api_key:
@@ -53,6 +56,9 @@ class AnthropicProvider:
         else:
             self._client = client
         self._model = model
+
+    def request_limits(self) -> RequestLimits:
+        return self._limits
 
     # 流式调用 Anthropic API，逐 token 发布事件并返回 LlmResponse；网络中断时自动重试
     async def chat(
@@ -72,7 +78,7 @@ class AnthropicProvider:
         system_blocks: list[dict[str, object]] = [
             {
                 "type": "text",
-                "text": system or _SYSTEM_PROMPT,
+                "text": system or DEFAULT_SYSTEM_PROMPT,
                 "cache_control": {"type": "ephemeral"},
             },
         ]
@@ -85,7 +91,7 @@ class AnthropicProvider:
 
         kwargs: dict[str, object] = {
             "model": self._model,
-            "max_tokens": 8192,
+            "max_tokens": self._limits.max_output_tokens,
             "system": system_blocks,
             "messages": messages,
         }
@@ -106,6 +112,10 @@ class AnthropicProvider:
                         text_parts.append(text)
                     final_message = await stream.get_final_message()
                 break  # success
+            except anthropic.APIStatusError as exc:
+                if _is_context_error(exc):
+                    raise ContextBudgetExceeded("Model rejected the request length") from exc
+                raise
             except (httpx.RemoteProtocolError, httpx.ReadError, httpx.ConnectError) as exc:
                 if attempt == _MAX_STREAM_RETRIES:
                     log.error(
@@ -125,7 +135,7 @@ class AnthropicProvider:
         usage = final_message.usage
         cache_read: int = getattr(usage, "cache_read_input_tokens", 0) or 0
         cache_create: int = getattr(usage, "cache_creation_input_tokens", 0) or 0
-        context_pct = usage.input_tokens / _context_window(self._model)
+        context_pct = (usage.input_tokens + cache_read + cache_create) / self._limits.input_limit
 
         await bus.publish(
             LlmUsageEvent(
@@ -148,7 +158,11 @@ class AnthropicProvider:
                 )
             elif block.type == "thinking":
                 # thinking blocks must be passed back verbatim in subsequent requests
-                thinking_blocks.append({"type": "thinking", "thinking": block.thinking, "signature": block.signature})
+                thinking_blocks.append({
+                    "type": "thinking", "thinking": block.thinking, "signature": block.signature,
+                })
+            elif block.type == "redacted_thinking":
+                thinking_blocks.append({"type": "redacted_thinking", "data": block.data})
 
         return LlmResponse(
             stop_reason=final_message.stop_reason or "end_turn",

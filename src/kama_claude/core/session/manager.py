@@ -16,12 +16,14 @@ from kama_claude.core.bus.events import (
     SkillInvokedEvent,
 )
 from kama_claude.core.events.bus import EventBus
+from kama_claude.core.llm.base import CONTEXT_BUDGET_EXCEEDED, ContextBudgetExceeded
 from kama_claude.core.runs import new_run_id
 from kama_claude.core.session.model import Session, SessionMode
 from kama_claude.core.session.store import SessionStore
 from kama_claude.core.skills.loader import SkillLoader
 
 if TYPE_CHECKING:
+    from kama_claude.core.config import CompactionConfig
     from kama_claude.core.llm.base import LLMProvider
     from kama_claude.core.runner import AgentRunner
 
@@ -43,11 +45,14 @@ class SessionManager:
         runner_factory: Callable[[], AgentRunner],
         bus: EventBus,
         provider: LLMProvider | None = None,
+        *,
+        compaction: CompactionConfig | None = None,
     ) -> None:
         self._store = store
         self._runner_factory = runner_factory
         self._bus = bus
         self._provider = provider
+        self._compaction = compaction
         self._sessions: dict[str, Session] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._skill_loader = SkillLoader()
@@ -171,8 +176,11 @@ class SessionManager:
             from kama_claude.core.compact.compactor import Compactor
             messages = self._store.read_messages(sid)
             session_dir = self._store.session_dir(sid)
-            compactor = Compactor(self._bus, session_dir, sid)
-            result = await compactor.compact_messages(messages, self._provider, focus=focus)
+            compactor = Compactor(self._bus, session_dir, sid, config=self._compaction)
+            try:
+                result = await compactor.compact_messages(messages, self._provider, focus=focus)
+            except ContextBudgetExceeded as exc:
+                raise HandlerError(-32022, CONTEXT_BUDGET_EXCEEDED) from exc
             if result is None:
                 raise HandlerError(-32021, "compaction failed or not beneficial")
             self._store.write_compacted(sid, [

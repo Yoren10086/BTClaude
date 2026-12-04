@@ -35,6 +35,7 @@ class AgentConfig:
 class LlmConfig:
     default_model: str = _DEFAULT_MODEL
     router: str = "static"  # "static" | "rule_based" (S4) | "cost_budget" (S6)
+    context_window: int | None = None
 
 
 @dataclass
@@ -51,7 +52,7 @@ class PermissionConfig:
 
 @dataclass
 class CompactionConfig:
-    auto_threshold: float = 0.0    # context_pct 触发自动压缩的阈值（0 表示禁用，推荐用手动 /compact）
+    auto_threshold: float = 0.8     # Ratio of the available input budget; 0 disables auto compaction.
     tool_result_limit: int = 8_000  # tool_result 截断触发字符数
     tool_result_keep: int = 4_000   # 截断后保留的前缀字符数
 
@@ -87,6 +88,8 @@ class KamaConfig:
 
 # 构建并返回运行时配置：默认值 → 全局 TOML → 项目本地 TOML → .env → 系统环境变量（后者优先级最高）
 def get_config() -> KamaConfig:
+    from kama_claude.core.llm.base import model_request_limits
+
     config = KamaConfig()
 
     # .env 必须在读取 KAMA_CONFIG 之前加载，以便 .env 中的 KAMA_CONFIG 能影响 TOML 路径
@@ -112,6 +115,12 @@ def get_config() -> KamaConfig:
             _apply_toml(config, data)
 
     _apply_env(config)
+    try:
+        model_request_limits(config.llm.default_model, config.llm.context_window)
+    except ValueError as exc:
+        raise SystemExit(f"Config error: {exc}") from exc
+    if config.compaction.tool_result_keep > config.compaction.tool_result_limit:
+        raise SystemExit("Config error: compaction.tool_result_keep must be at most tool_result_limit")
     return config
 
 
@@ -170,7 +179,7 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
         llm = data["llm"]
         if not isinstance(llm, dict):
             raise SystemExit("Config error: [llm] must be a table")
-        unknown_llm: set[str] = set(llm.keys()) - {"default_model", "router"}
+        unknown_llm: set[str] = set(llm.keys()) - {"default_model", "router", "context_window"}
         if unknown_llm:
             raise SystemExit(f"Unknown [llm] keys: {', '.join(sorted(unknown_llm))}")
         if "default_model" in llm:
@@ -183,6 +192,11 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
             if not isinstance(val, str):
                 raise SystemExit("Config error: llm.router must be a string")
             config.llm.router = val
+        if "context_window" in llm:
+            val = llm["context_window"]
+            if type(val) is not int or val <= 0:
+                raise SystemExit("Config error: llm.context_window must be a positive integer")
+            config.llm.context_window = val
 
     if "trace" in data:
         trace = data["trace"]
